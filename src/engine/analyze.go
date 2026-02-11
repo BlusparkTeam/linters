@@ -17,6 +17,21 @@ import (
 
 type Analyse struct{}
 
+type LintResult struct {
+    Rule     string
+    File     string
+    Line     int
+    Message  string
+    Severity string
+}
+
+type Summary struct {
+    TotalFiles   int
+    TotalErrors  int
+    TotalWarnings int
+    Results      []LintResult
+}
+
 func (o *Analyse) Lint() error {
 	return o.executeLint("lint")
 }
@@ -215,15 +230,21 @@ func (o *Analyse) executeLint(lintType string) error {
 
 	// get the sums of all the results
 	var sum int
-	for r := range ch {
-		sum += r
-	}
+    summary := &Summary{Results: make([]LintResult, 0)}
+    for r := range ch {
+        sum += r
+        if r > 0 {
+            summary.TotalErrors++
+        }
+    }
 
-	if sum > 0 {
-		return errors.New("linting failed")
-	}
+    // display the errors
+    if sum > 0 {
+        o.displaySummary(summary)
+        return errors.New("linting failed")
+    }
 
-	return nil
+    return nil
 }
 
 func (o *Analyse) InitConfig() {
@@ -371,22 +392,23 @@ func (o *Analyse) ListReports() {
 	}
 }
 
-type LintResult struct {
-    Rule     string
-    File     string
-    Line     int
-    Message  string
-    Severity string
-}
+func (o *Analyse) displaySummary(s *Summary) {
+    style := lipgloss.NewStyle().
+        Foreground(lipgloss.Color("196")).
+        Bold(true).
+        MarginTop(1)
 
-type Summary struct {
-    TotalFiles   int
-    TotalErrors  int
-    TotalWarnings int
-    Results      []LintResult
-}
+    fmt.Println(style.Render("✗ Linting Summary"))
 
-func (e *Engine) Analyze() (*Summary, error) {
-    summary := &Summary{
-        Results: make([]LintResult, 0),
-    }
+    t := table.New().
+        Border(lipgloss.NormalBorder()).
+        BorderStyle(lipgloss.NewStyle().Foreground(lipgloss.Color("99"))).
+        Headers("ERRORS", "WARNINGS")
+
+    t.Row(
+        fmt.Sprintf("%d", s.TotalErrors),
+        fmt.Sprintf("%d", s.TotalWarnings),
+    )
+
+    fmt.Println(t.Render())
+}
