@@ -142,4 +142,51 @@ func main() {
 		fmt.Fprintf(os.Stderr, "%s\n", style.Render(err.Error()))
 	}
 
+    engine := engine.New(config)
+    summary, err := engine.Analyze()
+
+    if err != nil {
+        log.Fatal(err)
+    }
+
+    // Affichage du récapitulatif en fin d'exécution
+    displaySummary(summary)
+
+    if summary.TotalErrors > 0 {
+        os.Exit(1)
+    }
+}
+
+func displaySummary(s *Summary) {
+    fmt.Println("\n" + strings.Repeat("=", 80))
+    fmt.Println("LINTING SUMMARY")
+    fmt.Println(strings.Repeat("=", 80))
+
+    if len(s.Results) == 0 {
+        fmt.Println("✓ No issues found!")
+        return
+    }
+
+    // Grouper par fichier
+    fileViolations := make(map[string][]LintResult)
+    for _, r := range s.Results {
+        fileViolations[r.File] = append(fileViolations[r.File], r)
+    }
+
+    // Affichage groupé
+    for file, violations := range fileViolations {
+        fmt.Printf("\n%s (%d issues)\n", file, len(violations))
+        for _, v := range violations {
+            icon := "⚠"
+            if v.Severity == "error" {
+                icon = "✗"
+            }
+            fmt.Printf("  %s Line %d [%s]: %s\n", icon, v.Line, v.Rule, v.Message)
+        }
+    }
+
+    fmt.Println(strings.Repeat("-", 80))
+    fmt.Printf("Total: %d files analyzed | %d errors | %d warnings\n",
+        s.TotalFiles, s.TotalErrors, s.TotalWarnings)
+    fmt.Println(strings.Repeat("=", 80))
 }

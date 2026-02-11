@@ -370,3 +370,23 @@ func (o *Analyse) ListReports() {
 		fmt.Println(t.Render())
 	}
 }
+
+type LintResult struct {
+    Rule     string
+    File     string
+    Line     int
+    Message  string
+    Severity string
+}
+
+type Summary struct {
+    TotalFiles   int
+    TotalErrors  int
+    TotalWarnings int
+    Results      []LintResult
+}
+
+func (e *Engine) Analyze() (*Summary, error) {
+    summary := &Summary{
+        Results: make([]LintResult, 0),
+    }
