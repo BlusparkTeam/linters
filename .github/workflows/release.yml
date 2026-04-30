@@ -26,7 +26,7 @@ jobs:
 
       # run tests
       - name: "Test application"
-        run: go test
+        run: go test ./...
 
       # Build artifacts
       - uses: goreleaser/goreleaser-action@v6
@@ -35,4 +35,4 @@ jobs:
           version: latest
           args: release --clean
         env:
-          GITHUB_TOKEN: ${{ secrets.PUSH_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
