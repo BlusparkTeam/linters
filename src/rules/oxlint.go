@@ -14,26 +14,33 @@ import (
 // OxLint runs the project's own oxlint (node_modules/.bin/oxlint) in a Node container.
 // The image is Debian-based (node:<version>-slim), not Alpine: oxlint ships a native binding
 // per libc, and node_modules installed on a glibc host has no musl binding.
-// --quiet drops warnings and --format=unix prints nothing when there is no error,
-// so a clean run gives an empty output and exit code 0.
+// --quiet drops warnings and --format=unix prints nothing when there is no error:
+// a clean run exits 0, an error exits non-zero with one "file:line:column: message" line per error.
 type OxLint struct {
 }
 
 // oxlintUnixLine matches "path:line:column: message [Severity/rule]".
 var oxlintUnixLine = regexp.MustCompile(`^(.+?):(\d+):(\d+): (.*)$`)
 
-func (o *OxLint) command(c config.Config, options string) string {
-	return "docker run --rm --workdir=/data -v " + c.Path + ":/data node:" + c.Version + "-slim node_modules/.bin/oxlint --quiet --format=unix" + options
-}
-
-func (o *OxLint) ExecuteDetailed(c config.Config) ([]LintResult, error) {
-	cmd := exec.Command("bash", "-c", o.command(c, ""))
+func (o *OxLint) run(c config.Config, options ...string) (bytes.Buffer, bytes.Buffer, error) {
+	args := append([]string{
+		"run", "--rm", "--workdir=/data", "-v", c.Path + ":/data", "node:" + c.Version + "-slim",
+		"node_modules/.bin/oxlint", "--quiet", "--format=unix",
+		// node_modules is only ignored through .gitignore, which may sit above the linted folder
+		"--ignore-pattern=**/node_modules/**",
+		"--no-error-on-unmatched-pattern",
+	}, options...)
+	cmd := exec.Command("docker", args...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	err := cmd.Run()
+	return stdout, stderr, err
+}
 
-	if err == nil && stdout.Len() == 0 {
+func (o *OxLint) ExecuteDetailed(c config.Config) ([]LintResult, error) {
+	stdout, stderr, err := o.run(c)
+	if err == nil {
 		return []LintResult{}, nil
 	}
 
@@ -92,6 +99,8 @@ func (o *OxLint) CanFix() bool {
 	return true
 }
 
+// Fix applies oxlint's safe fixes; it fails when errors remain that oxlint cannot fix.
 func (o *OxLint) Fix(c config.Config) (string, error) {
-	return ExecuteCommandAndExpectNoResultToBeCorrect(o.command(c, " --fix"))
+	stdout, _, err := o.run(c, "--fix")
+	return stdout.String(), err
 }
