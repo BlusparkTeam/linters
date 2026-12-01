@@ -40,7 +40,16 @@ lints:
       - no-dump
       - no-exit
       - psr12
+  javascript:
+    version: "22"
+    src:
+      - ./
+    rules:
+      - oxlint
+      - eslint
 ```
+
+JavaScript rules run the project's own `node_modules/.bin/<tool>` in a `node:<version>` container, so run `yarn install` (or `npm install`) first.
 
 Then lint your files:
 
@@ -89,6 +98,7 @@ Today, the following linters are available:
 | `phpstan`         | Run PHPStan analysis                      |
 | `phpcs`           | Run PHP CS Fixer                          |
 | `eslint`          | Run ESLint                                |
+| `oxlint`          | Run oxlint (errors only)                  |
 | `ast-metrics`     | Runs AstMetrics static analysis           |
 
 
