@@ -49,7 +49,9 @@ lints:
       - eslint
 ```
 
-JavaScript rules run the project's own `node_modules/.bin/<tool>` in a `node:<version>` container, so run `yarn install` (or `npm install`) first.
+`eslint` runs the project's own `node_modules/.bin/eslint` in a `node:<version>` container, so run `yarn install` (or `npm install`) first.
+
+`oxlint` runs in a `node:<version>-slim` container through `npx`, at the version installed in `node_modules/oxlint`, else the range declared in `package.json`, else `latest`. It works on any host (oxlint's native binding is downloaded for Linux) and is downloaded once per version into the `linters-npm-cache` Docker volume (about 7 s on the first run, then about 1 s). Remove the volume with `docker volume rm linters-npm-cache`.
 
 Then lint your files:
 
