@@ -1,10 +1,13 @@
 package engine
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/Consoneo/linters/src/config"
 )
 
 // Several src folders for one language: each rule must lint each folder exactly once.
@@ -69,5 +72,118 @@ echo "$mount $rules" >> "` + mounts + `"
 				t.Errorf("%s linted %d time(s) with %s, want 1; mounts:\n%s", folder, got[want], rules, log)
 			}
 		}
+	}
+}
+
+type fakeRule struct {
+	execErr error
+	fixErr  error
+}
+
+func (r *fakeRule) Slug() string                          { return "fake" }
+func (r *fakeRule) Name() string                          { return "Fake rule" }
+func (r *fakeRule) Execute(config.Config) (string, error) { return "", r.execErr }
+func (r *fakeRule) CanFix() bool                          { return true }
+func (r *fakeRule) Fix(config.Config) (string, error)     { return "", r.fixErr }
+
+func TestRunRuleReportsFailure(t *testing.T) {
+	failures := map[string]*fakeRule{
+		"lint": {execErr: errors.New("exit status 1")},
+		"fix":  {fixErr: errors.New("exit status 1")},
+	}
+	for lintType, rule := range failures {
+		results, err := runRule(rule, lintType, config.Config{Path: "/project"})
+
+		if err == nil {
+			t.Fatalf("%s: expected an error", lintType)
+		}
+		if len(results) != 1 {
+			t.Fatalf("%s: expected 1 result, got %d", lintType, len(results))
+		}
+		if results[0].Rule != "fake" || results[0].File != "/project" || results[0].Severity != "error" {
+			t.Fatalf("%s: unexpected result: %+v", lintType, results[0])
+		}
+	}
+}
+
+func TestRunRuleReportsNothingOnSuccess(t *testing.T) {
+	for _, lintType := range []string{"lint", "fix"} {
+		results, err := runRule(&fakeRule{}, lintType, config.Config{Path: "/project"})
+
+		if err != nil {
+			t.Fatalf("%s: unexpected error: %v", lintType, err)
+		}
+		if len(results) != 0 {
+			t.Fatalf("%s: expected no result, got %+v", lintType, results)
+		}
+	}
+}
+
+// setupProject creates a project using the given .linters.yaml, with a fake docker on the PATH that
+// answers --version, logs any other call to the returned file and fails.
+func setupProject(t *testing.T, lintersYaml string) string {
+	dir := t.TempDir()
+	for _, sub := range []string{"bin", "src"} {
+		if err := os.Mkdir(filepath.Join(dir, sub), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	dockerLog := filepath.Join(dir, "docker.log")
+	fakeDocker := "#!/bin/sh\nif [ \"$1\" = --version ]; then echo fake; exit 0; fi\necho \"$@\" >> " + dockerLog + "\nexit 1\n"
+	if err := os.WriteFile(filepath.Join(dir, "bin", "docker"), []byte(fakeDocker), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", filepath.Join(dir, "bin")+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	if err := os.WriteFile(filepath.Join(dir, ".linters.yaml"), []byte(lintersYaml), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chdir(wd) })
+
+	return dockerLog
+}
+
+func phpConfig(rule string) string {
+	return "lints:\n  php:\n    src:\n      - src\n    rules:\n      - " + rule + "\n"
+}
+
+func TestFixReportsFailedFix(t *testing.T) {
+	dockerLog := setupProject(t, phpConfig("psr12"))
+
+	if err := (&Analyse{}).Fix(); err == nil {
+		t.Fatal("Fix() = nil, want an error")
+	}
+
+	calls, err := os.ReadFile(dockerLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(calls), " fix ") || strings.Contains(string(calls), "--dry-run") {
+		t.Fatalf("docker calls = %q, want a fix without --dry-run", calls)
+	}
+}
+
+func TestFixSkipsRulesWithoutFix(t *testing.T) {
+	setupProject(t, phpConfig("phpstan"))
+
+	if err := (&Analyse{}).Fix(); err != nil {
+		t.Fatalf("Fix() = %v, want nil", err)
+	}
+}
+
+func TestLintRunsRulesWithoutFix(t *testing.T) {
+	setupProject(t, phpConfig("phpstan"))
+
+	if err := (&Analyse{}).Lint(); err == nil {
+		t.Fatal("Lint() = nil, want an error")
 	}
 }
