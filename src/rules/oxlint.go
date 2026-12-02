@@ -23,6 +23,8 @@ import (
 // npx runs from / because, from the project, it would reuse the project's own oxlint package.
 // An interrupted npx install leaves a cache entry without the oxlint binary, and npx then exits 127
 // ("oxlint: not found") on every run: such entries are removed and npx is run once more.
+// That install/repair step holds a flock in the volume, so parallel containers (several src)
+// never remove an install still in progress; the lint itself then runs without the lock.
 // --quiet drops warnings and --format=unix prints nothing when there is no error:
 // a clean run exits 0, an error exits non-zero with one "file:line:column: message" line per error.
 type OxLint struct {
@@ -65,21 +67,23 @@ if [ -x node_modules/.bin/oxlint ]; then
 	fi
 fi
 npx_oxlint() {
-	cd / && npx --yes --package="oxlint@$OXLINT_VERSION" -c "cd /data && oxlint` + oxlintArgs + `"
+	cd / && npx --yes --package="oxlint@$OXLINT_VERSION" -c "$1"
 }
-npx_oxlint
-code=$?
-if [ $code -eq 127 ]; then
+# Install (or repair) under a lock: parallel containers share the cache volume
+exec 9>/root/.npm/oxlint.lock
+flock 9
+npx_oxlint "oxlint --version" >/dev/null 2>&1
+if [ $? -eq 127 ]; then
 	for entry in /root/.npm/_npx/*/; do
 		# the volume only holds oxlint: an entry without its binary is a broken install
 		if [ ! -e "$entry/node_modules/.bin/oxlint" ]; then
 			rm -rf "$entry"
 		fi
 	done
-	npx_oxlint
-	code=$?
+	npx_oxlint "oxlint --version" >/dev/null 2>&1
 fi
-exit $code`
+flock -u 9
+npx_oxlint "cd /data && oxlint` + oxlintArgs + `"`
 	cmd := exec.Command("docker", "run", "--rm",
 		"-v", c.Path+":/data", "-v", "linters-npm-cache:/root/.npm",
 		"-e", "OXLINT_VERSION="+version,
