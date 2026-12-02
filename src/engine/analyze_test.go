@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"errors"
+	"github.com/Consoneo/linters/src/config"
 	"os"
 	"path/filepath"
 	"strings"
@@ -69,5 +71,29 @@ echo "$mount $rules" >> "` + mounts + `"
 				t.Errorf("%s linted %d time(s) with %s, want 1; mounts:\n%s", folder, got[want], rules, log)
 			}
 		}
+	}
+}
+
+type failingFixRule struct{}
+
+func (r *failingFixRule) Slug() string                          { return "failing-fix" }
+func (r *failingFixRule) Name() string                          { return "Failing fix" }
+func (r *failingFixRule) Execute(config.Config) (string, error) { return "", nil }
+func (r *failingFixRule) CanFix() bool                          { return true }
+func (r *failingFixRule) Fix(config.Config) (string, error) {
+	return "", errors.New("exit status 1")
+}
+
+func TestRunRuleReportsFailedFix(t *testing.T) {
+	results, err := runRule(&failingFixRule{}, "fix", config.Config{Path: "/project"})
+
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+	if len(results) != 1 {
+		t.Fatalf("expected 1 result, got %d", len(results))
+	}
+	if results[0].Rule != "failing-fix" || results[0].File != "/project" || results[0].Severity != "error" {
+		t.Fatalf("unexpected result: %+v", results[0])
 	}
 }

@@ -156,36 +156,13 @@ func (o *Analyse) executeLint(lintType string) error {
 							executionConfig.Path += "/" + dir.(string)
 						}
 
-						var results []LintResult
-						var err error
-
-						if lintType == "lint" {
-							// Use DetailedRule if available for rich output
-							if detailedRule, ok := availableRule.(rules.DetailedRule); ok {
-								results, err = detailedRule.ExecuteDetailed(executionConfig)
-							} else {
-								// Fallback for simple rules
-								_, err = availableRule.Execute(executionConfig)
-								if err != nil {
-									results = append(results, LintResult{
-										Rule:     availableRule.Slug(),
-										File:     executionConfig.Path,
-										Line:     0,
-										Message:  err.Error(),
-										Severity: "error",
-									})
-								}
-							}
-						} else {
-							if availableRule.CanFix() {
-								_, err = availableRule.Fix(executionConfig)
-							} else {
-								spinner.UpdateMessage("skipped: " + availableRule.Name())
-								ch <- []LintResult{}
-								return
-							}
+						if lintType != "lint" && !availableRule.CanFix() {
+							spinner.UpdateMessage("skipped: " + availableRule.Name())
+							ch <- []LintResult{}
+							return
 						}
 
+						results, err := runRule(availableRule, lintType, executionConfig)
 						if err != nil {
 							spinner.Error()
 						} else {
@@ -250,6 +227,35 @@ func (o *Analyse) executeLint(lintType string) error {
 	}
 
 	return nil
+}
+
+// runRule lints or fixes with a rule. A failure without detailed results is reported as a single error result.
+func runRule(rule rules.Rule, lintType string, executionConfig config.Config) ([]LintResult, error) {
+	var results []LintResult
+	var err error
+
+	if lintType == "lint" {
+		// Use DetailedRule if available for rich output
+		if detailedRule, ok := rule.(rules.DetailedRule); ok {
+			return detailedRule.ExecuteDetailed(executionConfig)
+		}
+		// Fallback for simple rules
+		_, err = rule.Execute(executionConfig)
+	} else {
+		_, err = rule.Fix(executionConfig)
+	}
+
+	if err != nil {
+		results = append(results, LintResult{
+			Rule:     rule.Slug(),
+			File:     executionConfig.Path,
+			Line:     0,
+			Message:  err.Error(),
+			Severity: "error",
+		})
+	}
+
+	return results, err
 }
 
 func (o *Analyse) displaySummary(allResults []LintResult) {
