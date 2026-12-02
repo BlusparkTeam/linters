@@ -14,6 +14,7 @@ func Rules() []Rule {
 		&PhpCS{},
 		// javascript
 		&EsLint{},
+		&OxLint{},
 		// agnostic
 		&AstMetrics{},
 	}

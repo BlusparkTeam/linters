@@ -332,7 +332,7 @@ lints:
 	  - bash mycustomcommand.sh
       
   javascript:
-    version: "8.1"
+    version: "22"
     src:
       - ./front/
     rules:
