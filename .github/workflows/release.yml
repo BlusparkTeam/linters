@@ -22,7 +22,7 @@ jobs:
       # Install go dependencies
       - uses: actions/setup-go@v5
         with:
-          go-version: stable
+          go-version-file: go.mod
 
       # run tests
       - name: "Test application"
