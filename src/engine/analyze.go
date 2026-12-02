@@ -229,7 +229,8 @@ func (o *Analyse) executeLint(lintType string) error {
 	return nil
 }
 
-// runRule lints or fixes with a rule. A failure without detailed results is reported as a single error result.
+// runRule lints or fixes with a rule. A DetailedRule lint returns its own results; any other failure
+// (simple lint or fix) is reported as a single error result.
 func runRule(rule rules.Rule, lintType string, executionConfig config.Config) ([]LintResult, error) {
 	var results []LintResult
 	var err error

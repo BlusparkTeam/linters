@@ -2,11 +2,12 @@ package engine
 
 import (
 	"errors"
-	"github.com/Consoneo/linters/src/config"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/Consoneo/linters/src/config"
 )
 
 // Several src folders for one language: each rule must lint each folder exactly once.
@@ -74,26 +75,41 @@ echo "$mount $rules" >> "` + mounts + `"
 	}
 }
 
-type failingFixRule struct{}
-
-func (r *failingFixRule) Slug() string                          { return "failing-fix" }
-func (r *failingFixRule) Name() string                          { return "Failing fix" }
-func (r *failingFixRule) Execute(config.Config) (string, error) { return "", nil }
-func (r *failingFixRule) CanFix() bool                          { return true }
-func (r *failingFixRule) Fix(config.Config) (string, error) {
-	return "", errors.New("exit status 1")
+type fakeRule struct {
+	err error
 }
 
-func TestRunRuleReportsFailedFix(t *testing.T) {
-	results, err := runRule(&failingFixRule{}, "fix", config.Config{Path: "/project"})
+func (r *fakeRule) Slug() string                          { return "fake" }
+func (r *fakeRule) Name() string                          { return "Fake rule" }
+func (r *fakeRule) Execute(config.Config) (string, error) { return "", r.err }
+func (r *fakeRule) CanFix() bool                          { return true }
+func (r *fakeRule) Fix(config.Config) (string, error)     { return "", r.err }
 
-	if err == nil {
-		t.Fatal("expected an error")
+func TestRunRuleReportsFailure(t *testing.T) {
+	for _, lintType := range []string{"lint", "fix"} {
+		results, err := runRule(&fakeRule{err: errors.New("exit status 1")}, lintType, config.Config{Path: "/project"})
+
+		if err == nil {
+			t.Fatalf("%s: expected an error", lintType)
+		}
+		if len(results) != 1 {
+			t.Fatalf("%s: expected 1 result, got %d", lintType, len(results))
+		}
+		if results[0].Rule != "fake" || results[0].File != "/project" || results[0].Severity != "error" {
+			t.Fatalf("%s: unexpected result: %+v", lintType, results[0])
+		}
 	}
-	if len(results) != 1 {
-		t.Fatalf("expected 1 result, got %d", len(results))
-	}
-	if results[0].Rule != "failing-fix" || results[0].File != "/project" || results[0].Severity != "error" {
-		t.Fatalf("unexpected result: %+v", results[0])
+}
+
+func TestRunRuleReportsNothingOnSuccess(t *testing.T) {
+	for _, lintType := range []string{"lint", "fix"} {
+		results, err := runRule(&fakeRule{}, lintType, config.Config{Path: "/project"})
+
+		if err != nil {
+			t.Fatalf("%s: unexpected error: %v", lintType, err)
+		}
+		if len(results) != 0 {
+			t.Fatalf("%s: expected no result, got %+v", lintType, results)
+		}
 	}
 }
