@@ -3,26 +3,40 @@ package engine
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
-// Several src folders for one language: rule goroutines must not share a mutable config.
-// Only detects the data race under -race (go test -race ./...); folders are not checked.
+// Several src folders for one language: each rule must lint each folder exactly once.
+// The fake docker logs every mounted folder with its rule set; also run with -race.
 func TestLintSeveralSrcFolders(t *testing.T) {
 	dir := t.TempDir()
-	for _, sub := range []string{"bin", "front-a", "front-b"} {
+	folders := []string{"front-a", "front-b"}
+	for _, sub := range append([]string{"bin"}, folders...) {
 		if err := os.Mkdir(filepath.Join(dir, sub), 0755); err != nil {
 			t.Fatal(err)
 		}
 	}
 
-	// Fake docker so the installation check passes without Docker.
-	if err := os.WriteFile(filepath.Join(dir, "bin", "docker"), []byte("#!/bin/sh\n"), 0755); err != nil {
+	// Fake docker: logs "<mounted folder> <--rules=…>" for each run, reports no violation.
+	mounts := filepath.Join(dir, "mounts.log")
+	script := `#!/bin/sh
+[ "$1" = run ] || exit 0
+while [ $# -gt 0 ]; do
+	case "$1" in
+		-v) mount="${2%%:*}"; shift ;;
+		--rules=*) rules="$1" ;;
+	esac
+	shift
+done
+echo "$mount $rules" >> "` + mounts + `"
+`
+	if err := os.WriteFile(filepath.Join(dir, "bin", "docker"), []byte(script), 0755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", filepath.Join(dir, "bin")+string(os.PathListSeparator)+os.Getenv("PATH"))
 
-	config := "lints:\n  php:\n    src:\n      - ./front-a\n      - ./front-b\n    rules:\n      - no-dump\n      - no-exit\n"
+	config := "lints:\n  php:\n    version: \"8.3\"\n    src:\n      - ./front-a\n      - ./front-b\n    rules:\n      - psr12\n      - psr1\n      - psr2\n"
 	if err := os.WriteFile(filepath.Join(dir, ".linters.yaml"), []byte(config), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -38,5 +52,22 @@ func TestLintSeveralSrcFolders(t *testing.T) {
 
 	if err := (&Analyse{}).Lint(); err != nil {
 		t.Fatalf("Lint() = %v, want nil", err)
+	}
+
+	log, err := os.ReadFile(mounts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]int{}
+	for _, line := range strings.Split(strings.TrimSpace(string(log)), "\n") {
+		got[line]++
+	}
+	for _, folder := range folders {
+		for _, rules := range []string{"@PSR12", "@PSR1", "@PSR2"} {
+			want := dir + "/./" + folder + " --rules=" + rules
+			if got[want] != 1 {
+				t.Errorf("%s linted %d time(s) with %s, want 1; mounts:\n%s", folder, got[want], rules, log)
+			}
+		}
 	}
 }
