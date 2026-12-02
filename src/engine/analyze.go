@@ -146,6 +146,8 @@ func (o *Analyse) executeLint(lintType string) error {
 
 						spinner := sm.AddSpinner("(" + language + ") " + availableRule.Name())
 
+						// own copy: goroutines of several src folders must not share Path
+						executionConfig := executionConfig
 						executionConfig.Path = dir.(string)
 
 						// if path is not absolute, make it absolute
