@@ -18,9 +18,11 @@ import (
 // It first runs the project's node_modules/.bin/oxlint. oxlint ships a native binding per OS/libc,
 // so node_modules installed on macOS, Windows or a musl host may lack the Linux one: only when the
 // binary is missing or fails with "Cannot find native binding" does it fall back to npx, which
-// installs oxlint (see oxlintVersion) and its Linux binding once per version in the
+// installs the same oxlint version (see oxlintVersion) and its Linux binding once per version in the
 // linters-npm-cache Docker volume. Lint errors (exit 1 with diagnostics) never trigger the fallback.
 // npx runs from / because, from the project, it would reuse the project's own oxlint package.
+// An interrupted npx install leaves a cache entry without the oxlint binary, and npx then exits 127
+// ("oxlint: not found") on every run: such entries are removed and npx is run once more.
 // --quiet drops warnings and --format=unix prints nothing when there is no error:
 // a clean run exits 0, an error exits non-zero with one "file:line:column: message" line per error.
 type OxLint struct {
@@ -29,37 +31,28 @@ type OxLint struct {
 // oxlintUnixLine matches "path:line:column: message [Severity/rule]".
 var oxlintUnixLine = regexp.MustCompile(`^(.+?):(\d+):(\d+): (.*)$`)
 
-// oxlintVersion returns the installed oxlint version (node_modules/oxlint/package.json),
-// else the oxlint range declared in package.json, else "latest".
+// oxlintVersion returns the exact oxlint version installed in node_modules/oxlint/package.json,
+// or "" when oxlint is not installed. The npx fallback only runs that exact version: no range nor
+// "latest" freshly pulled from the registry.
 func oxlintVersion(path string) string {
 	var installed struct {
 		Version string `json:"version"`
 	}
-	if data, err := os.ReadFile(filepath.Join(path, "node_modules", "oxlint", "package.json")); err == nil {
-		if json.Unmarshal(data, &installed) == nil && installed.Version != "" {
-			return installed.Version
-		}
+	data, err := os.ReadFile(filepath.Join(path, "node_modules", "oxlint", "package.json"))
+	if err != nil || json.Unmarshal(data, &installed) != nil {
+		return ""
 	}
-
-	var project struct {
-		Dependencies    map[string]string `json:"dependencies"`
-		DevDependencies map[string]string `json:"devDependencies"`
-	}
-	if data, err := os.ReadFile(filepath.Join(path, "package.json")); err == nil {
-		if json.Unmarshal(data, &project) == nil {
-			if v := project.DevDependencies["oxlint"]; v != "" {
-				return v
-			}
-			if v := project.Dependencies["oxlint"]; v != "" {
-				return v
-			}
-		}
-	}
-
-	return "latest"
+	return installed.Version
 }
 
 func (o *OxLint) run(c config.Config, options string) (bytes.Buffer, bytes.Buffer, error) {
+	var stdout, stderr bytes.Buffer
+	version := oxlintVersion(c.Path)
+	if version == "" {
+		stderr.WriteString("oxlint is not installed in node_modules: run `yarn install` (or `npm install`) first")
+		return stdout, stderr, fmt.Errorf("oxlint is not installed")
+	}
+
 	// node_modules is only ignored through .gitignore, which may sit above the linted folder
 	oxlintArgs := " --quiet --format=unix --ignore-pattern='**/node_modules/**' --no-error-on-unmatched-pattern" + options
 	script := `cd /data
@@ -71,12 +64,26 @@ if [ -x node_modules/.bin/oxlint ]; then
 		exit $code
 	fi
 fi
-cd / && npx --yes --package="oxlint@$OXLINT_VERSION" -c "cd /data && oxlint` + oxlintArgs + `"`
+npx_oxlint() {
+	cd / && npx --yes --package="oxlint@$OXLINT_VERSION" -c "cd /data && oxlint` + oxlintArgs + `"
+}
+npx_oxlint
+code=$?
+if [ $code -eq 127 ]; then
+	for entry in /root/.npm/_npx/*/; do
+		# the volume only holds oxlint: an entry without its binary is a broken install
+		if [ ! -e "$entry/node_modules/.bin/oxlint" ]; then
+			rm -rf "$entry"
+		fi
+	done
+	npx_oxlint
+	code=$?
+fi
+exit $code`
 	cmd := exec.Command("docker", "run", "--rm",
 		"-v", c.Path+":/data", "-v", "linters-npm-cache:/root/.npm",
-		"-e", "OXLINT_VERSION="+oxlintVersion(c.Path),
+		"-e", "OXLINT_VERSION="+version,
 		"node:"+c.Version+"-slim", "sh", "-c", script)
-	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	err := cmd.Run()

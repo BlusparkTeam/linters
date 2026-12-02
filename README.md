@@ -49,9 +49,9 @@ lints:
       - eslint
 ```
 
-`eslint` runs the project's own `node_modules/.bin/eslint` in a `node:<version>` container, so run `yarn install` (or `npm install`) first.
+`eslint` runs the project's own `node_modules/.bin/eslint` in a `node:<version>-alpine` container, so run `yarn install` (or `npm install`) first.
 
-`oxlint` runs the project's own `node_modules/.bin/oxlint` in a `node:<version>-slim` container. When it is missing, or cannot load its native binding (`node_modules` installed on macOS or Windows only holds that host's binding), it falls back to `npx` at the version installed in `node_modules/oxlint`, else the range declared in `package.json`, else `latest`. `npx` downloads oxlint once per version into the `linters-npm-cache` Docker volume (about 7 s on the first run, then about 1 s); remove it with `docker volume rm linters-npm-cache`.
+`oxlint` also needs `yarn install` (or `npm install`) first: it runs the project's own `node_modules/.bin/oxlint` in a `node:<version>-slim` container. When that binary cannot load its native binding (`node_modules` installed on macOS or Windows only holds that host's binding), it falls back to `npx` at the exact version installed in `node_modules/oxlint`, never a newer one. `npx` downloads oxlint once per version into the `linters-npm-cache` Docker volume (about 7 s on the first run, then about 1 s); an interrupted download is repaired on the next run. Remove the volume with `docker volume rm linters-npm-cache`.
 
 Then lint your files:
 
