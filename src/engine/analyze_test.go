@@ -6,8 +6,8 @@ import (
 	"testing"
 )
 
-// Several src folders for one language: each rule goroutine must lint its own folder
-// without sharing a mutable config (run with -race).
+// Several src folders for one language: rule goroutines must not share a mutable config.
+// Only detects the data race under -race (go test -race ./...); folders are not checked.
 func TestLintSeveralSrcFolders(t *testing.T) {
 	dir := t.TempDir()
 	for _, sub := range []string{"bin", "front-a", "front-b"} {
