@@ -199,7 +199,10 @@ func (o *Analyse) executeLint(lintType string) error {
 	sm.Stop()
 
 	if len(allResults) > 0 {
-		o.displaySummary(allResults)
+		o.displaySummary(allResults, lintType)
+		if lintType == "fix" {
+			return errors.New("fix failed")
+		}
 		return errors.New("linting failed")
 	}
 
@@ -236,13 +239,18 @@ func runRule(rule rules.Rule, lintType string, executionConfig config.Config) ([
 	return results, err
 }
 
-func (o *Analyse) displaySummary(allResults []LintResult) {
+func (o *Analyse) displaySummary(allResults []LintResult, lintType string) {
+	title, count := "Linting Violations", "violation(s) found"
+	if lintType == "fix" {
+		title, count = "Fix Failures", "failure(s)"
+	}
+
 	style := lipgloss.NewStyle().
 		Foreground(lipgloss.Color("196")).
 		Bold(true).
 		MarginTop(1)
 
-	fmt.Println(style.Render("\n✗ Linting Violations"))
+	fmt.Println(style.Render("\n✗ " + title))
 
 	// Group by file
 	fileViolations := make(map[string][]LintResult)
@@ -282,7 +290,7 @@ func (o *Analyse) displaySummary(allResults []LintResult) {
 		Foreground(lipgloss.Color("196")).
 		Bold(true).
 		MarginTop(1)
-	fmt.Println(summaryStyle.Render(fmt.Sprintf("\n✗ %d violation(s) found", len(allResults))))
+	fmt.Println(summaryStyle.Render(fmt.Sprintf("\n✗ %d %s", len(allResults), count)))
 }
 
 func (o *Analyse) InitConfig() {

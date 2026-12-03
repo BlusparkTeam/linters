@@ -276,3 +276,40 @@ func TestLintStopsSpinnersBeforeReturning(t *testing.T) {
 		t.Fatal("spinners still running after Lint() returned")
 	}
 }
+
+// captureStdout returns what f prints on stdout.
+func captureStdout(t *testing.T, f func()) string {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout := os.Stdout
+	os.Stdout = w
+	defer func() { os.Stdout = stdout }()
+
+	f()
+	w.Close()
+	out, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(out)
+}
+
+func TestSummaryLabels(t *testing.T) {
+	results := []LintResult{{Rule: "psr12", File: "/project/src", Message: "exit status 1", Severity: "error"}}
+	for lintType, want := range map[string][]string{
+		"lint": {"Linting Violations", "1 violation(s) found"},
+		"fix":  {"Fix Failures", "1 failure(s)"},
+	} {
+		out := captureStdout(t, func() { (&Analyse{}).displaySummary(results, lintType) })
+		for _, w := range want {
+			if !strings.Contains(out, w) {
+				t.Errorf("%s summary = %q, want %q", lintType, out, w)
+			}
+		}
+		if lintType == "fix" && strings.Contains(out, "Linting") {
+			t.Errorf("fix summary = %q, mentions linting", out)
+		}
+	}
+}
