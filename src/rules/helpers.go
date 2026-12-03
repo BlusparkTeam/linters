@@ -173,8 +173,10 @@ func fixerDryRun(c config.Config, ruleSet, ruleSlug, ruleName string) ([]LintRes
 		if rawOutput == "" {
 			rawOutput = strings.TrimSpace(stdout.String())
 		}
-		// keep the end: php-cs-fixer prints its banner first and the files it could not parse last
-		rawOutput = lastOutput(rawOutput)
+		if len(rawOutput) > maxOutput {
+			// the end only: php-cs-fixer prints its banner first and its errors last
+			rawOutput = tailOutput(rawOutput) + "\n(output truncated, run: " + shellCommand(cmd.Args) + ")"
+		}
 		results = append(results, LintResult{
 			Rule:     ruleSlug,
 			File:     c.Path,

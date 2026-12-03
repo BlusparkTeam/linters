@@ -349,6 +349,9 @@ func TestFixerDryRun(t *testing.T) {
 				t.Errorf("%s / %s: results = %+v, want %d violation(s) and %d failure with %q", tc.name, rule.Slug(), results, tc.violations, wantFailures, tc.failure)
 			}
 			for _, r := range results {
+				if tc.name == "unparsable files" && (!strings.Contains(r.Message, truncatedHint+"docker run ") || !strings.Contains(r.Message, "(exit status 4): ...\nbanner\n")) {
+					t.Errorf("%s / %s: %q does not keep the end of the output only, with how to see it all", tc.name, rule.Slug(), r.Message)
+				}
 				if strings.Contains(tc.failure, "not parsable") && strings.Contains(r.Message, "banner") {
 					t.Errorf("%s / %s: %q repeats the banner", tc.name, rule.Slug(), r.Message)
 				}
@@ -634,7 +637,7 @@ echo "Foo.php:3 Undefined variable"; exit 1`)
 	}
 }
 
-// A failure keeps the end of a long output, where tools print their errors, not all of it.
+// A failure keeps the head and the tail of a long output, whole lines only, not all of it.
 func TestFailuresTruncateOutput(t *testing.T) {
 	long := `echo first-line; yes é | head -2000; echo "Fatal: the real error"; exit 1`
 	fakeDocker(t, long)
@@ -657,14 +660,32 @@ func TestFailuresTruncateOutput(t *testing.T) {
 	for name, execute := range run {
 		_, err := execute()
 		output, _, _ := strings.Cut(fmt.Sprint(err), truncatedHint)
-		if err == nil || !strings.HasSuffix(output, "Fatal: the real error") || strings.Contains(output, "first-line") ||
+		_, kept, _ := strings.Cut(output, "first-line\n")
+		if err == nil || !strings.HasSuffix(output, "Fatal: the real error") || !strings.Contains(kept, "\n...\n") ||
 			len(output) > 600 || !utf8.ValidString(output) {
-			t.Errorf("%s: err = %q (%d bytes), want the end of the output only", name, err, len(output))
+			t.Errorf("%s: err = %q (%d bytes), want the head and the tail of the output", name, err, len(output))
+		}
+		// no line is cut
+		for _, line := range strings.Split(kept, "\n") {
+			if line != "é" && line != "..." && line != "Fatal: the real error" {
+				t.Errorf("%s: line %q cut", name, line)
+				break
+			}
 		}
 	}
 }
 
 const truncatedHint = "\n(output truncated, run: "
+
+// A cut that falls on a line end keeps that whole line.
+func TestShortOutputKeepsLinesCutAtTheirEnd(t *testing.T) {
+	head := "x\n" + strings.Repeat("a", maxOutput/2-2)
+	tail := strings.Repeat("a", maxOutput/2-2) + "\ny"
+	output := head + "\n" + strings.Repeat("b\n", maxOutput) + tail
+	if got, want := shortOutput(output), head+"\n...\n"+tail; got != want {
+		t.Errorf("shortOutput = %q, want %q", got, want)
+	}
+}
 
 // eslint and phpstan print their violations on stdout: a truncated list says how to see it all.
 func TestTruncatedFailuresSayHowToSeeAll(t *testing.T) {

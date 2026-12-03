@@ -106,7 +106,7 @@ func withOutput(err error, stdout []byte, command string) error {
 	}
 	if output = strings.TrimSpace(output); output != "" {
 		if len(output) > maxOutput {
-			return fmt.Errorf("%w: %s\n(output truncated, run: %s)", err, lastOutput(output), command)
+			return fmt.Errorf("%w: %s\n(output truncated, run: %s)", err, shortOutput(output), command)
 		}
 		return fmt.Errorf("%w: %s", err, output)
 	}
@@ -116,13 +116,37 @@ func withOutput(err error, stdout []byte, command string) error {
 // maxOutput is the most bytes of a tool's output a failure reports.
 const maxOutput = 500
 
-// lastOutput keeps the end of a long output, where tools print their errors (after banners and
-// progress), so that a failure does not flood the summary.
-func lastOutput(output string) string {
+// shortOutput keeps the head (the first files a linter reports) and the tail (where tools print
+// their errors, after banners and progress) of a long output, each cut at a line end, so that a
+// failure does not flood the summary nor cut a line, unless a single line is longer than half of
+// maxOutput.
+func shortOutput(output string) string {
 	if len(output) <= maxOutput {
 		return output
 	}
-	return "..." + strings.ToValidUTF8(output[len(output)-maxOutput:], "")
+	half := maxOutput / 2
+	head, tail := output[:half], output[len(output)-half:]
+	// a cut just before a line end (head) or just after one (tail) keeps whole lines already
+	if i := strings.LastIndex(head, "\n"); i > 0 && output[half] != '\n' {
+		head = head[:i]
+	}
+	if i := strings.Index(tail, "\n"); i >= 0 && i < len(tail)-1 && output[len(output)-half-1] != '\n' {
+		tail = tail[i+1:]
+	}
+	return strings.ToValidUTF8(head, "") + "\n...\n" + strings.ToValidUTF8(tail, "")
+}
+
+// tailOutput keeps the end of a long output, from a line start, for tools that print a banner first
+// and their errors last.
+func tailOutput(output string) string {
+	if len(output) <= maxOutput {
+		return output
+	}
+	tail := output[len(output)-maxOutput:]
+	if i := strings.Index(tail, "\n"); i >= 0 && i < len(tail)-1 && output[len(output)-maxOutput-1] != '\n' {
+		tail = tail[i+1:]
+	}
+	return "...\n" + strings.ToValidUTF8(tail, "")
 }
 
 // shellCommand returns args as a command to paste in a shell, quoting the arguments that need it.
