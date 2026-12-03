@@ -2,12 +2,16 @@ package engine
 
 import (
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/Consoneo/linters/src/config"
+	"github.com/chelnak/ysmrr"
 )
 
 // Several src folders for one language: each rule must lint each folder exactly once.
@@ -239,5 +243,36 @@ rmdir "` + marks + `/running"
 	}
 	if want := "--rules=@Symfony\n--rules=@PSR12\n--rules=@PSR1\n"; string(log) != want {
 		t.Fatalf("fixes = %q, want %q", log, want)
+	}
+}
+
+type stopRecorder struct {
+	ysmrr.SpinnerManager
+	stopped *atomic.Bool
+}
+
+// Stop takes a while, like a real Stop rendering its last frame, so that a Stop left running in
+// the background is caught.
+func (s stopRecorder) Stop() {
+	s.SpinnerManager.Stop()
+	time.Sleep(100 * time.Millisecond)
+	s.stopped.Store(true)
+}
+
+// The spinners are stopped before Lint returns, so that the summary is not printed under them and
+// main's os.Exit cannot skip Stop.
+func TestLintStopsSpinnersBeforeReturning(t *testing.T) {
+	stopped := &atomic.Bool{}
+	original := newSpinnerManager
+	newSpinnerManager = func() ysmrr.SpinnerManager {
+		return stopRecorder{ysmrr.NewSpinnerManager(ysmrr.WithWriter(io.Discard)), stopped}
+	}
+	t.Cleanup(func() { newSpinnerManager = original })
+	setupProject(t, phpConfig("phpstan"))
+
+	(&Analyse{}).Lint()
+
+	if !stopped.Load() {
+		t.Fatal("spinners still running after Lint() returned")
 	}
 }

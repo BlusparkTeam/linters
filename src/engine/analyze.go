@@ -19,6 +19,9 @@ type Analyse struct{}
 
 type LintResult = rules.LintResult
 
+// newSpinnerManager is replaced in tests.
+var newSpinnerManager = func() ysmrr.SpinnerManager { return ysmrr.NewSpinnerManager() }
+
 func (o *Analyse) Lint() error {
 	return o.executeLint("lint")
 }
@@ -87,7 +90,7 @@ func (o *Analyse) executeLint(lintType string) error {
 	}
 
 	// Start spinner
-	sm := ysmrr.NewSpinnerManager()
+	sm := newSpinnerManager()
 	sm.Start()
 
 	// Each job runs a rule on a src folder, or a custom command
@@ -184,7 +187,6 @@ func (o *Analyse) executeLint(lintType string) error {
 			}
 		}
 		close(ch)
-		sm.Stop()
 	}()
 
 	// Collect all results
@@ -192,6 +194,9 @@ func (o *Analyse) executeLint(lintType string) error {
 	for results := range ch {
 		allResults = append(allResults, results...)
 	}
+
+	// Stop the spinners before printing the summary (or exiting)
+	sm.Stop()
 
 	if len(allResults) > 0 {
 		o.displaySummary(allResults)
