@@ -85,21 +85,28 @@ func TestGrepRulesPatterns(t *testing.T) {
 			"#[Attr] function f() { dd($a); }", "$s = 'http://x'; dump($a);", "$s = \"it's\"; dump($a);",
 			"$s = <<<EOT\ndon't\nEOT;\ndump($a);", "?><p>don't</p><?php dump($a);",
 			"\\Tracy\\Debugger::barDump($a);", "\\Tracy\\Dumper::dump($a);", "Kint::dump($a);", "Debug::dump($a);",
+			"#[Attr] dump($a);", "#[A([1, 2])] function f() { dump($a); }",
+			"#[A(static function () { dump($a); })] function f() {}",
 			"VarDumper :: dump($a);", "barDump($a);", "$s = <<<ÉOT\ndon't\nÉOT;\ndump($a);",
 		}, []string{
 			"Yaml::dump($a);", "$dumper->dump($a);", "$dumper?->dump($a);", "$this-> dump($a);", "$dump($a);",
 			"public function dump($a) {}", "function &dd() {}", "my_dump($a);", "Foo\\dump($a);", "$add($a);",
 			"// dump($a);", "# dd($a);", "/* var_dump($a); */", "/*\n  dump($a);\n*/",
 			"new Dump($a);", "$résuméDump($a);", "$x->barDump($a);",
+			"#[Dump(1)] class A {}", "#[A, Dump(1)] function f() {}", "#[A([1, ']'], new Dump(2))]\nfunction f() {}", "#[Dump(static function () {})] class A {}",
 			"function /* " + strings.Repeat("-", 70) + " */ dump($a) {}", "$this-> /* " + strings.Repeat("-", 70) + " */ dump($a);", "echo \"dump($a)\";", "$s = <<<'EOT'\ndump($a);\nEOT;", "?><p>dump($a);</p>",
 		}},
 		{&NoExit{}, []string{
 			"exit;", "exit(1);", "exit (0);", "die;", "die('x');", "Die();", "$ok or die;", "if ($x) { exit; }",
 			"exit ?>", "if (!$ok) die ?>", "$v = match($y) { default => exit, };", "$x ? exit : 1;", "f($a ?: die);", "[exit]", "#[Attr] function f() { exit; }", "/*\n*/ exit;",
+			"f($x ? exit : 1);", "f($x ?: exit);", "f(a: exit);", "#[A(static function () { exit; })] class A {}",
 		}, []string{
 			"$this->exit();", "Foo::die();", "public function exit() {}", "$exit = 1;", "return self::EXIT;",
 			"$this->addOption('exit');", "echo 'exit';", "// exit;", "# die();", "/* exit; */",
 			"enum A { case Die; }", "$exit_code = 1;", "exit_now();", "echo 'exit;';", "$s = <<<EOT\nexit;\nEOT;",
+			"const EXIT = 1;", "const int DIE = 1;", "const ?int EXIT = 1;", "const int|string EXIT = 1;",
+			"const int | string DIE = 1;", "const (A&B)|null EXIT = null;", "const \\Foo\\Bar EXIT = null;",
+			"foo(exit: true);", "foo($a, die : 1);", "#[Exit(die: true)] class A {}",
 		}},
 	} {
 		for _, line := range tc.matches {
