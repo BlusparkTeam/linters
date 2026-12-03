@@ -115,9 +115,10 @@ func runFixer(c config.Config, action, ruleSet string) (string, error) {
 }
 
 // fixerDryRun runs php-cs-fixer in dry-run with the given rule set and returns one result per hunk to fix.
-// Its exit code is a bit mask: 8 means some files need fixing; any other bit (4: files it could not
-// parse, e.g. syntax newer than the PHP version; 1, 16, 32, 64: errors), a docker failure or no
-// parsed violation means some files were not checked, reported as an error with stderr.
+// Its exit code is a bit mask: 8 means some files need fixing; 4, files it could not parse (e.g.
+// syntax newer than the PHP version), reported as one result listing them, without php-cs-fixer's
+// banner. Any other bit (1, 16, 32, 64: errors), a docker failure, no parsed violation or no listed
+// unparsable file means some files were not checked, reported as an error with stderr.
 func fixerDryRun(c config.Config, ruleSet, ruleSlug, ruleName string) ([]LintResult, error) {
 	cmd := exec.Command(
 		"docker", "run", "--rm", "--quiet",
@@ -142,8 +143,32 @@ func fixerDryRun(c config.Config, ruleSet, ruleSlug, ruleName string) ([]LintRes
 
 	results, jsonErr := parseFixerJsonOutput(stdout.Bytes(), ruleSlug, ruleName, c.Path)
 
+	code := -1
 	var exitErr *exec.ExitError
-	if jsonErr != nil || !errors.As(err, &exitErr) || exitErr.ExitCode() != 8 || len(results) == 0 {
+	if errors.As(err, &exitErr) {
+		code = exitErr.ExitCode()
+	}
+	var unparsable []string
+	if code > 0 && code&4 != 0 {
+		unparsable = unparsableFiles(stderr.String(), c.Path)
+	}
+
+	// only violations (8) and listed unparsable files (4) are explained by the results; otherwise the
+	// raw output, which lists the unparsable files too, is reported
+	explained := jsonErr == nil && code > 0 && code&^12 == 0 && (code&8 == 0 || len(results) > 0) && (code&4 == 0 || len(unparsable) > 0)
+	if explained && len(unparsable) > 0 {
+		listed := unparsable
+		if len(listed) > maxUnparsable {
+			listed = append(listed[:maxUnparsable:maxUnparsable], fmt.Sprintf("and %d more", len(unparsable)-maxUnparsable))
+		}
+		results = append(results, LintResult{
+			Rule:     ruleSlug,
+			File:     c.Path,
+			Message:  fmt.Sprintf("%s: not parsable, not checked: %s", ruleName, strings.Join(listed, ", ")),
+			Severity: "error",
+		})
+	}
+	if !explained {
 		rawOutput := strings.TrimSpace(stderr.String())
 		if rawOutput == "" {
 			rawOutput = strings.TrimSpace(stdout.String())
@@ -160,6 +185,34 @@ func fixerDryRun(c config.Config, ruleSet, ruleSlug, ruleName string) ([]LintRes
 	}
 
 	return results, fmt.Errorf("%s violations found", ruleName)
+}
+
+// unparsableList is the header of php-cs-fixer's list of the files it could not parse, on stderr;
+// unparsableFile matches a file of it (`   1) /app/Foo.php`), its path in the container in group 1.
+const unparsableList = "Files that were not fixed due to errors reported during linting before fixing:"
+
+// maxUnparsable is the most unparsable files a result names: a PHP version older than the code's
+// may make most files unparsable.
+const maxUnparsable = 10
+
+var unparsableFile = regexp.MustCompile(`^\s*\d+\) (/app/.+?)\s*$`)
+
+// unparsableFiles returns the files php-cs-fixer listed on stderr as not parsable, located in path
+// (the folder mounted on /app).
+func unparsableFiles(stderr, path string) []string {
+	_, list, found := strings.Cut(stderr, unparsableList)
+	if !found {
+		return nil
+	}
+	var files []string
+	for _, line := range strings.Split(strings.TrimLeft(list, "\r\n"), "\n") {
+		match := unparsableFile.FindStringSubmatch(line)
+		if match == nil {
+			break
+		}
+		files = append(files, filepath.Join(path, strings.TrimPrefix(match[1], "/app/")))
+	}
+	return files
 }
 
 // parseFixerJsonOutput parses PHP-CS-Fixer JSON stdout and returns detailed LintResults, located

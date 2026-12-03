@@ -321,6 +321,13 @@ func TestFixerDryRun(t *testing.T) {
 		{"unparsable files", `echo '{"files":[]}'; yes banner | head -100 >&2; echo "Files that were not fixed due to errors" >&2; exit 4`, 0, "Files that were not fixed"},
 		{"violations and unparsable files", `printf '%s' '` + fixerDiff + `'; echo "Files that were not fixed due to errors" >&2; exit 12`, 1, "Files that were not fixed"},
 		{"docker failure", `echo "pull access denied" >&2; exit 125`, 0, "pull access denied"},
+		// the files php-cs-fixer lists are reported on one line, without its banner
+		{"listed unparsable files", `echo '{"files":[]}'; yes banner | head -100 >&2; printf 'Files that were not fixed due to errors reported during linting before fixing:\n   1) /app/broken.php\n   2) /app/sub/new.php\n' >&2; exit 4`, 0, "not parsable, not checked: /project/broken.php, /project/sub/new.php"},
+		{"violation and listed unparsable files", `printf '%s' '` + fixerDiff + `'; printf 'banner\nFiles that were not fixed due to errors reported during linting before fixing:\n   1) /app/a.php\n   2) /app/b.php\n' >&2; exit 12`, 1, "not parsable, not checked: /project/a.php, /project/b.php"},
+		{"many listed unparsable files", `echo '{"files":[]}'; echo 'Files that were not fixed due to errors reported during linting before fixing:' >&2; for i in $(seq 1 12); do echo "   $i) /app/$i.php" >&2; done; exit 4`, 0, "/project/10.php, and 2 more"},
+		// another error: the raw output, which lists the files, is reported, not the files twice
+		{"error and listed unparsable files", `echo '{"files":[]}'; printf 'Files that were not fixed due to errors reported during linting before fixing:\n   1) /app/broken.php\n' >&2; exit 68`, 0, "1) /app/broken.php"},
+		{"violations and listed unparsable files", `printf '%s' '` + fixerDiff + `'; printf 'banner\nFiles that were not fixed due to errors reported during linting before fixing:\n   1) /app/broken.php\n' >&2; exit 12`, 1, "not parsable, not checked: /project/broken.php"},
 	} {
 		fakeDocker(t, tc.docker)
 		for _, rule := range []DetailedRule{&Psr1{}, &Psr2{}, &Psr12{}} {
@@ -340,6 +347,11 @@ func TestFixerDryRun(t *testing.T) {
 			}
 			if violations != tc.violations || failures != wantFailures || len(results) != violations+failures {
 				t.Errorf("%s / %s: results = %+v, want %d violation(s) and %d failure with %q", tc.name, rule.Slug(), results, tc.violations, wantFailures, tc.failure)
+			}
+			for _, r := range results {
+				if strings.Contains(tc.failure, "not parsable") && strings.Contains(r.Message, "banner") {
+					t.Errorf("%s / %s: %q repeats the banner", tc.name, rule.Slug(), r.Message)
+				}
 			}
 			if (err != nil) != (len(results) > 0) {
 				t.Errorf("%s / %s: err = %v with %d result(s)", tc.name, rule.Slug(), err, len(results))
