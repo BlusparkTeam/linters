@@ -329,3 +329,24 @@ func TestFixCompletesSkippedSpinners(t *testing.T) {
 		t.Fatalf("spinners = %+v, want one complete skipped spinner", spinners)
 	}
 }
+
+func TestLintKeepsOtherBuildOutputs(t *testing.T) {
+	setupProject(t, phpConfig("phpstan"))
+	for _, file := range []string{"build/coverage.xml", "build/linters/stale/report.html"} {
+		if err := os.MkdirAll(filepath.Dir(file), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, nil, 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	(&Analyse{}).Lint()
+
+	if _, err := os.Stat("build/coverage.xml"); err != nil {
+		t.Fatalf("build/coverage.xml: %v, want it kept", err)
+	}
+	if _, err := os.Stat("build/linters/stale"); !os.IsNotExist(err) {
+		t.Fatalf("build/linters/stale: %v, want it removed", err)
+	}
+}

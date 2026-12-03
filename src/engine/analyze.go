@@ -75,18 +75,15 @@ func (o *Analyse) executeLint(lintType string) error {
 		os.Exit(1)
 	}
 
-	// Ensure build dir is empty
-	if os.RemoveAll("build") != nil {
-		fmt.Println("Error removing build directory")
+	// Empty the reports dir, and only it: build/ may hold other tools' outputs
+	if os.RemoveAll(rules.ReportDir) != nil {
+		fmt.Println("Error removing " + rules.ReportDir + " directory")
 		os.Exit(1)
 	}
 
-	// Ensure build dir exists
-	if _, err := os.Stat("build"); os.IsNotExist(err) {
-		if err := os.Mkdir("build", 0755); err != nil {
-			log.Error("Error creating build directory: ", err)
-			os.Exit(1)
-		}
+	if err := os.MkdirAll(rules.ReportDir, 0755); err != nil {
+		log.Error("Error creating "+rules.ReportDir+" directory: ", err)
+		os.Exit(1)
 	}
 
 	// Start spinner
@@ -406,11 +403,11 @@ func (o *Analyse) ListRules() {
 }
 
 func (o *Analyse) ListReports() {
-	// List reports in the build folder
+	// List reports in the reports folder
 	reports := []string{}
-	folders, err := os.ReadDir("build")
+	folders, err := os.ReadDir(rules.ReportDir)
 	if err != nil {
-		fmt.Println("Error reading build directory: ", err)
+		fmt.Println("Error reading "+rules.ReportDir+" directory: ", err)
 		os.Exit(1)
 	}
 
@@ -431,7 +428,7 @@ func (o *Analyse) ListReports() {
 			Headers("REPORTS")
 
 		for _, report := range reports {
-			t.Row("./build/" + report)
+			t.Row("./" + rules.ReportDir + "/" + report)
 		}
 
 		fmt.Println(t.Render())
