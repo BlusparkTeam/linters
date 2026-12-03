@@ -125,7 +125,7 @@ func (o *OxLint) ExecuteDetailed(c config.Config) ([]LintResult, error) {
 		results = append(results, LintResult{
 			Rule:     o.Slug(),
 			File:     c.Path,
-			Message:  "oxlint: " + lastOutput(raw),
+			Message:  "oxlint: " + shortOutput(raw),
 			Severity: "error",
 		})
 	}
@@ -159,7 +159,7 @@ func (o *OxLint) Fix(c config.Config) (string, error) {
 	if err != nil {
 		// the errors left are on stdout
 		if msg := strings.TrimSpace(stdout.String() + "\n" + stderr.String()); msg != "" {
-			err = fmt.Errorf("%w: %s", err, lastOutput(msg))
+			err = fmt.Errorf("%w: %s", err, shortOutput(msg))
 		}
 	}
 	return stdout.String(), err

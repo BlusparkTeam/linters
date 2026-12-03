@@ -14,7 +14,12 @@ type NoExit struct {
 }
 
 func (o *NoExit) Execute(config config.Config) (string, error) {
-	return FindPhpCalls(config.Path, exitCall, "exit", "die")
+	return callsOutput(o.ExecuteDetailed(config))
+}
+
+// ExecuteDetailed returns a result per call, with its file and line (see FindPhpCalls).
+func (o *NoExit) ExecuteDetailed(c config.Config) ([]LintResult, error) {
+	return FindPhpCalls(c.Path, o.Slug(), exitCall, "exit", "die")
 }
 
 func (o *NoExit) Name() string {

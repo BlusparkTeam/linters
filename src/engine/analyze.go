@@ -11,7 +11,6 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/lipgloss/table"
 	"github.com/chelnak/ysmrr"
-	log "github.com/sirupsen/logrus"
 	"gopkg.in/yaml.v2"
 )
 
@@ -75,14 +74,10 @@ func (o *Analyse) executeLint(lintType string) error {
 		os.Exit(1)
 	}
 
-	// Empty the reports dir, and only it: build/ may hold other tools' outputs
+	// Remove the reports dir, and only it: build/ may hold other tools' outputs. A rule that writes
+	// a report creates its folder.
 	if err := os.RemoveAll(rules.ReportDir); err != nil {
 		fmt.Println("Error removing "+rules.ReportDir+" directory: ", err)
-		os.Exit(1)
-	}
-
-	if err := os.MkdirAll(rules.ReportDir, 0755); err != nil {
-		log.Error("Error creating "+rules.ReportDir+" directory: ", err)
 		os.Exit(1)
 	}
 
@@ -407,7 +402,7 @@ func (o *Analyse) ListReports() {
 	reports := []string{}
 	folders, err := os.ReadDir(rules.ReportDir)
 	if os.IsNotExist(err) {
-		// A custom command may have recreated build/ during the run: no reports then
+		// No rule wrote a report (or a custom command removed build/ during the run): no reports then
 		return
 	}
 	if err != nil {

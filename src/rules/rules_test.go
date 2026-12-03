@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -65,7 +66,7 @@ func TestGrepRulesReportMatches(t *testing.T) {
 
 		writeFiles(t, dir, map[string]string{"bad.php": tc.content})
 		_, err := tc.rule.Execute(c)
-		if err == nil || err.Error() != "found in: "+filepath.Join(dir, "bad.php") {
+		if err == nil || err.Error() != "found in: "+filepath.Join(dir, "bad.php")+":1" {
 			t.Fatalf("%s: err = %v, want an error naming bad.php only", tc.rule.Slug(), err)
 		}
 	}
@@ -85,21 +86,29 @@ func TestGrepRulesPatterns(t *testing.T) {
 			"#[Attr] function f() { dd($a); }", "$s = 'http://x'; dump($a);", "$s = \"it's\"; dump($a);",
 			"$s = <<<EOT\ndon't\nEOT;\ndump($a);", "?><p>don't</p><?php dump($a);",
 			"\\Tracy\\Debugger::barDump($a);", "\\Tracy\\Dumper::dump($a);", "Kint::dump($a);", "Debug::dump($a);",
+			"dd ($a);", "dd\n($a);", "dd/* x */($a);", "dd // x\n($a);", "dd # x\n($a);", "dd\r\n($a);",
+			"#[Attr] dump($a);", "#[A([1, 2])] function f() { dump($a); }",
+			"#[A(static function () { dump($a); })] function f() {}",
 			"VarDumper :: dump($a);", "barDump($a);", "$s = <<<ÉOT\ndon't\nÉOT;\ndump($a);",
 		}, []string{
 			"Yaml::dump($a);", "$dumper->dump($a);", "$dumper?->dump($a);", "$this-> dump($a);", "$dump($a);",
 			"public function dump($a) {}", "function &dd() {}", "my_dump($a);", "Foo\\dump($a);", "$add($a);",
 			"// dump($a);", "# dd($a);", "/* var_dump($a); */", "/*\n  dump($a);\n*/",
 			"new Dump($a);", "$résuméDump($a);", "$x->barDump($a);",
+			"#[Dump(1)] class A {}", "#[A, Dump(1)] function f() {}", "#[A([1, ']'], new Dump(2))]\nfunction f() {}", "#[Dump(static function () {})] class A {}",
 			"function /* " + strings.Repeat("-", 70) + " */ dump($a) {}", "$this-> /* " + strings.Repeat("-", 70) + " */ dump($a);", "echo \"dump($a)\";", "$s = <<<'EOT'\ndump($a);\nEOT;", "?><p>dump($a);</p>",
 		}},
 		{&NoExit{}, []string{
 			"exit;", "exit(1);", "exit (0);", "die;", "die('x');", "Die();", "$ok or die;", "if ($x) { exit; }",
 			"exit ?>", "if (!$ok) die ?>", "$v = match($y) { default => exit, };", "$x ? exit : 1;", "f($a ?: die);", "[exit]", "#[Attr] function f() { exit; }", "/*\n*/ exit;",
+			"f($x ? exit : 1);", "f($x ?: exit);", "f(a: exit);", "#[A(static function () { exit; })] class A {}",
 		}, []string{
 			"$this->exit();", "Foo::die();", "public function exit() {}", "$exit = 1;", "return self::EXIT;",
 			"$this->addOption('exit');", "echo 'exit';", "// exit;", "# die();", "/* exit; */",
 			"enum A { case Die; }", "$exit_code = 1;", "exit_now();", "echo 'exit;';", "$s = <<<EOT\nexit;\nEOT;",
+			"const EXIT = 1;", "const int DIE = 1;", "const ?int EXIT = 1;", "const int|string EXIT = 1;",
+			"const int | string DIE = 1;", "const (A&B)|null EXIT = null;", "const \\Foo\\Bar EXIT = null;",
+			"foo(exit: true);", "foo($a, die : 1);", "#[Exit(die: true)] class A {}",
 		}},
 	} {
 		for _, line := range tc.matches {
@@ -116,6 +125,40 @@ func TestGrepRulesPatterns(t *testing.T) {
 				t.Errorf("%s: %q reported: %v", tc.rule.Slug(), line, err)
 			}
 		}
+	}
+}
+
+// no-dump and no-exit report each call with its file and line.
+func TestGrepRulesReportLines(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{"a.php": "<?php\n// dump($a);\n$s = <<<EOT\nexit;\nEOT;\ndump($a); dd($b);\n\n  exit;\n"})
+	a := filepath.Join(dir, "a.php")
+	for _, tc := range []struct {
+		rule DetailedRule
+		want []LintResult
+	}{
+		{&NoDump{}, []LintResult{
+			{Rule: "no-dump", File: a, Line: 6, Message: "dump call", Severity: "error"},
+			{Rule: "no-dump", File: a, Line: 6, Message: "dd call", Severity: "error"},
+		}},
+		{&NoExit{}, []LintResult{{Rule: "no-exit", File: a, Line: 8, Message: "exit call", Severity: "error"}}},
+	} {
+		results, err := tc.rule.ExecuteDetailed(config.Config{Path: dir})
+		if err == nil || fmt.Sprint(results) != fmt.Sprint(tc.want) {
+			t.Errorf("%s: results = %v, err = %v, want %v", tc.rule.Slug(), results, err, tc.want)
+		}
+	}
+	if _, err := (&NoDump{}).Execute(config.Config{Path: dir}); err == nil || err.Error() != "found in: "+a+":6, "+a+":6" {
+		t.Errorf("no-dump: err = %v, want both lines", err)
+	}
+}
+
+// no-dump reads only the files with a line where a call may start, not every file holding `dd`.
+func TestNoDumpSkipsFilesWithoutCalls(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{"a.php": "<?php\nf($address);\n"})
+	if _, err := FindPhpCalls(dir, "no-dump", regexp.MustCompile(`f\(`), dumpLines...); err != nil {
+		t.Errorf("a.php read: %v", err)
 	}
 }
 
@@ -204,7 +247,7 @@ func TestGrepRulesReportMatchesDespiteUnreadableFiles(t *testing.T) {
 	}
 
 	_, err := (&NoDump{}).Execute(config.Config{Path: dir})
-	if err == nil || err.Error() != "found in: "+filepath.Join(dir, "bad.php") {
+	if err == nil || err.Error() != "found in: "+filepath.Join(dir, "bad.php")+":1" {
 		t.Fatalf("err = %v, want an error naming bad.php", err)
 	}
 }
@@ -278,6 +321,13 @@ func TestFixerDryRun(t *testing.T) {
 		{"unparsable files", `echo '{"files":[]}'; yes banner | head -100 >&2; echo "Files that were not fixed due to errors" >&2; exit 4`, 0, "Files that were not fixed"},
 		{"violations and unparsable files", `printf '%s' '` + fixerDiff + `'; echo "Files that were not fixed due to errors" >&2; exit 12`, 1, "Files that were not fixed"},
 		{"docker failure", `echo "pull access denied" >&2; exit 125`, 0, "pull access denied"},
+		// the files php-cs-fixer lists are reported on one line, without its banner
+		{"listed unparsable files", `echo '{"files":[]}'; yes banner | head -100 >&2; printf 'Files that were not fixed due to errors reported during linting before fixing:\n   1) /app/broken.php\n   2) /app/sub/new.php\n' >&2; exit 4`, 0, "not parsable, not checked: /project/broken.php, /project/sub/new.php"},
+		{"violation and listed unparsable files", `printf '%s' '` + fixerDiff + `'; printf 'banner\nFiles that were not fixed due to errors reported during linting before fixing:\n   1) /app/a.php\n   2) /app/b.php\n' >&2; exit 12`, 1, "not parsable, not checked: /project/a.php, /project/b.php"},
+		{"many listed unparsable files", `echo '{"files":[]}'; echo 'Files that were not fixed due to errors reported during linting before fixing:' >&2; for i in $(seq 1 12); do echo "   $i) /app/$i.php" >&2; done; exit 4`, 0, "/project/10.php, and 2 more"},
+		// another error: the raw output, which lists the files, is reported, not the files twice
+		{"error and listed unparsable files", `echo '{"files":[]}'; printf 'Files that were not fixed due to errors reported during linting before fixing:\n   1) /app/broken.php\n' >&2; exit 68`, 0, "1) /app/broken.php"},
+		{"violations and listed unparsable files", `printf '%s' '` + fixerDiff + `'; printf 'banner\nFiles that were not fixed due to errors reported during linting before fixing:\n   1) /app/broken.php\n' >&2; exit 12`, 1, "not parsable, not checked: /project/broken.php"},
 	} {
 		fakeDocker(t, tc.docker)
 		for _, rule := range []DetailedRule{&Psr1{}, &Psr2{}, &Psr12{}} {
@@ -297,6 +347,14 @@ func TestFixerDryRun(t *testing.T) {
 			}
 			if violations != tc.violations || failures != wantFailures || len(results) != violations+failures {
 				t.Errorf("%s / %s: results = %+v, want %d violation(s) and %d failure with %q", tc.name, rule.Slug(), results, tc.violations, wantFailures, tc.failure)
+			}
+			for _, r := range results {
+				if tc.name == "unparsable files" && (!strings.Contains(r.Message, truncatedHint+"docker run ") || !strings.Contains(r.Message, "(exit status 4): ...\nbanner\n")) {
+					t.Errorf("%s / %s: %q does not keep the end of the output only, with how to see it all", tc.name, rule.Slug(), r.Message)
+				}
+				if strings.Contains(tc.failure, "not parsable") && strings.Contains(r.Message, "banner") {
+					t.Errorf("%s / %s: %q repeats the banner", tc.name, rule.Slug(), r.Message)
+				}
 			}
 			if (err != nil) != (len(results) > 0) {
 				t.Errorf("%s / %s: err = %v with %d result(s)", tc.name, rule.Slug(), err, len(results))
@@ -579,7 +637,7 @@ echo "Foo.php:3 Undefined variable"; exit 1`)
 	}
 }
 
-// A failure keeps the end of a long output, where tools print their errors, not all of it.
+// A failure keeps the head and the tail of a long output, whole lines only, not all of it.
 func TestFailuresTruncateOutput(t *testing.T) {
 	long := `echo first-line; yes é | head -2000; echo "Fatal: the real error"; exit 1`
 	fakeDocker(t, long)
@@ -602,14 +660,32 @@ func TestFailuresTruncateOutput(t *testing.T) {
 	for name, execute := range run {
 		_, err := execute()
 		output, _, _ := strings.Cut(fmt.Sprint(err), truncatedHint)
-		if err == nil || !strings.HasSuffix(output, "Fatal: the real error") || strings.Contains(output, "first-line") ||
+		_, kept, _ := strings.Cut(output, "first-line\n")
+		if err == nil || !strings.HasSuffix(output, "Fatal: the real error") || !strings.Contains(kept, "\n...\n") ||
 			len(output) > 600 || !utf8.ValidString(output) {
-			t.Errorf("%s: err = %q (%d bytes), want the end of the output only", name, err, len(output))
+			t.Errorf("%s: err = %q (%d bytes), want the head and the tail of the output", name, err, len(output))
+		}
+		// no line is cut
+		for _, line := range strings.Split(kept, "\n") {
+			if line != "é" && line != "..." && line != "Fatal: the real error" {
+				t.Errorf("%s: line %q cut", name, line)
+				break
+			}
 		}
 	}
 }
 
 const truncatedHint = "\n(output truncated, run: "
+
+// A cut that falls on a line end keeps that whole line.
+func TestShortOutputKeepsLinesCutAtTheirEnd(t *testing.T) {
+	head := "x\n" + strings.Repeat("a", maxOutput/2-2)
+	tail := strings.Repeat("a", maxOutput/2-2) + "\ny"
+	output := head + "\n" + strings.Repeat("b\n", maxOutput) + tail
+	if got, want := shortOutput(output), head+"\n...\n"+tail; got != want {
+		t.Errorf("shortOutput = %q, want %q", got, want)
+	}
+}
 
 // eslint and phpstan print their violations on stdout: a truncated list says how to see it all.
 func TestTruncatedFailuresSayHowToSeeAll(t *testing.T) {

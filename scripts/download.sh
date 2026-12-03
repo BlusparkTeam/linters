@@ -37,21 +37,16 @@ function get_os_arch() {
     else
       echo "Unsupported macOS architecture"
     fi
-  elif [[ "$os" == "MINGW32" || "$os" == "MSYS" ]]; then
-    echo "Windows_i386.exe"  # Assuming 32-bit executable for MSYS/MINGW32
-  elif [[ "$os" == "CYGWIN" ]]; then
-    # Cygwin can run both 32-bit and 64-bit applications, check further
-    if [[ "$(uname -m)" == "x86_64" ]]; then
+  elif [[ "$os" == MINGW* || "$os" == MSYS* || "$os" == CYGWIN* || "$os" == "Windows_NT" ]]; then
+    # Git Bash, MSYS2 and Cygwin: uname -s is e.g. MINGW64_NT-10.0-19045
+    if [[ "$arch" == "x86_64" ]]; then
       echo "Windows_x86_64.exe"
-    else
+    elif [[ "$arch" == "i686" || "$arch" == "i386" ]]; then
       echo "Windows_i386.exe"
-    fi
-  elif [[ "$os" == "Windows_NT" ]]; then
-    # Check for 64-bit Windows directly
-    if [[ $(wmic os get Caption | findstr /i "WOW64") == "" ]]; then  # Not running under WOW64 (32-bit compatibility layer)
-      echo "Windows_x86_64.exe"
+    elif [[ "$arch" == "aarch64" || "$arch" == "arm64" ]]; then
+      echo "Windows_arm64.exe"
     else
-      echo "Windows_i386.exe"
+      echo "Unsupported Windows architecture"
     fi
   else
     echo "Unsupported OS"
@@ -61,17 +56,21 @@ function get_os_arch() {
 # Get OS and architecture
 os_arch=$(get_os_arch)
 version=$(get_latest_release)
+if [[ -z "$version" ]]; then
+  echo "Cannot find the latest release of $repository"
+  exit 1
+fi
 
 # Download based on OS and architecture
 download_url=""
-if [[ "$os_arch" == *"Linux"* ]]; then
+if [[ "$os_arch" == Linux_* ]]; then
   download_url="https://github.com/$repository/releases/download/$version/${binary_name}_$os_arch"
   destination=$binary_name
-elif [[ "$os_arch" == *"Darwin"* ]]; then
+elif [[ "$os_arch" == Darwin_* ]]; then
   download_url="https://github.com/$repository/releases/download/$version/${binary_name}_$os_arch"
   destination=$binary_name
-elif [[ "$os_arch" == *"Windows"* ]]; then
-  download_url="https://github.com/$repository/releases/download/$version/$os_arch"
+elif [[ "$os_arch" == Windows_* ]]; then
+  download_url="https://github.com/$repository/releases/download/$version/${binary_name}_$os_arch"
   destination=$binary_name.exe
 else
   echo "No download available for your system: $os_arch"
@@ -80,11 +79,16 @@ fi
 
 if [[ "$download_url" != "" ]]; then
   echo "Downloading $download_url"
-  curl -L -o $destination $download_url
+  # -f: an HTTP error (404) fails instead of saving the error page as the binary
+  if ! curl -fL -o $destination $download_url; then
+    rm -f $destination
+    echo "Download failed: $download_url"
+    exit 1
+  fi
 fi
 
 # permissions
-if [[ "$os_arch" == *"Linux"* || "$os_arch" == *"Darwin"* ]]; then
+if [[ "$os_arch" == Linux_* || "$os_arch" == Darwin_* ]]; then
   chmod +x $destination
 fi
 

@@ -13,6 +13,8 @@ chmod +x linters
 
 Or download the correct binary for your platform in the [release page](https://github.com/BlusparkTeam/linters/releases).
 
+`linters --version` prints the installed version (`dev` for a local build).
+
 
 Some linters use Docker to run, so you need to have Docker installed on your machine.
 
@@ -59,7 +61,7 @@ An unknown language, key or rule, or a `src` folder that does not exist, stops `
 
 `no-dump`, `no-exit` and `no-syntax-error` skip `vendor` and `node_modules` folders.
 
-`no-dump` reports calls of `var_dump`, `xdebug_var_dump`, `debug_zval_dump`, `dump`, `bdump`, `barDump`, `dd`, and the static `dump`/`barDump` of `VarDumper`, `Debugger`, `Dumper`, `Kint` and `Debug`; `no-exit` reports `exit` and `die`. Both look at PHP code only, not comments, strings or HTML outside `<?php … ?>`, and ignore methods (`$dumper->dump(`, `Yaml::dump(`) and declarations (`function dump(`). They follow symbolic links. Not handled: a double-quoted key inside an interpolation (`"{$a["#x"]}"`), `#[` starting a comment (PHP 7) and data after `__halt_compiler();`.
+`no-dump` reports calls of `var_dump`, `xdebug_var_dump`, `debug_zval_dump`, `dump`, `bdump`, `barDump`, `dd`, and the static `dump`/`barDump` of `VarDumper`, `Debugger`, `Dumper`, `Kint` and `Debug`; `no-exit` reports `exit` and `die`. Both look at PHP code only, not comments, strings, attributes (`#[…]`) or HTML outside `<?php … ?>`, and ignore methods (`$dumper->dump(`, `Yaml::dump(`), declarations (`function dump(`, `const EXIT`) and named arguments (`foo(exit: true)`). They follow symbolic links. Not handled: a double-quoted key inside an interpolation (`"{$a["#x"]}"`), `#[` starting a comment (PHP 7), a constant declared after a comma (`const A = 1, EXIT = 2;`) or with a type or comment longer than about 50 characters before its name, and data after `__halt_compiler();`.
 
 Then lint your files:
 
@@ -111,7 +113,7 @@ Today, the following linters are available:
 | `oxlint`          | Run oxlint (errors only)                  |
 | `ast-metrics`     | Runs AstMetrics static analysis           |
 
-`ast-metrics` writes one HTML report per src folder, in `build/linters/astmetrics/<src folder>` with `/` replaced by `_` (`front/app` gives `front_app`, `./` gives `_root`); a src folder outside the current directory goes to `build/linters/astmetrics/_outside/`, with `..` as `up` (`../shared` gives `_outside/up_shared`).
+Only `ast-metrics` writes reports, in `build/linters/`: each run removes that folder, and it exists only after a run with `ast-metrics`. `linters` does not create `build/` otherwise: a custom command that writes there must create it (`mkdir -p build`). `ast-metrics` writes one HTML report per src folder, in `build/linters/astmetrics/<src folder>` with `/` replaced by `_` (`front/app` gives `front_app`, `./` gives `_root`); a src folder outside the current directory goes to `build/linters/astmetrics/_outside/`, with `..` as `up` (`../shared` gives `_outside/up_shared`).
 It downloads ast-metrics v0.44.0 once into the user's cache folder (`~/.cache/linters` on Linux, `~/Library/Caches/linters` on macOS), and checks its sha256 against the one pinned in linters (the release's digest at v0.44.0) before every run: a binary that does not match is downloaded again, never run.
 
 

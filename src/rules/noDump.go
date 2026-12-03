@@ -10,11 +10,20 @@ import (
 // barDump (Tracy) or dd (Symfony, Laravel).
 var dumpCall = regexp.MustCompile(`(?i)\b(var_dump|xdebug_var_dump|debug_zval_dump|dump|bdump|bardump|dd)\s*\(`)
 
+// dumpLines are the grep patterns of the lines a dumpCall starts on: `dd` followed by `(`, or by the
+// end of the line or a comment before which `(` may come, so that `$address` is not read.
+var dumpLines = []string{`dump`, `dd[[:space:]]*($|\(|/[*/]|#)`}
+
 type NoDump struct {
 }
 
 func (o *NoDump) Execute(config config.Config) (string, error) {
-	return FindPhpCalls(config.Path, dumpCall, "dump", "dd")
+	return callsOutput(o.ExecuteDetailed(config))
+}
+
+// ExecuteDetailed returns a result per call, with its file and line (see FindPhpCalls).
+func (o *NoDump) ExecuteDetailed(c config.Config) ([]LintResult, error) {
+	return FindPhpCalls(c.Path, o.Slug(), dumpCall, dumpLines...)
 }
 
 func (o *NoDump) Name() string {

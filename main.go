@@ -10,13 +10,20 @@ import (
 	"github.com/urfave/cli/v2"
 )
 
+// version is set at build time by goreleaser (-X main.version); a local build is "dev".
+var version = "dev"
+
 func main() {
+
+	// --version only: -v is the verbose option of lint and fix
+	cli.VersionFlag = &cli.BoolFlag{Name: "version", Usage: "print the version"}
 
 	analyse := engine.Analyse{}
 
 	app := &cli.App{
-		Name:  "linters",
-		Usage: "Lint and share your linting rules across projects",
+		Name:    "linters",
+		Usage:   "Lint and share your linting rules across projects",
+		Version: version,
 		Authors: []*cli.Author{
 			{
 				Name:  "Consoneo",
