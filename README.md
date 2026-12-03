@@ -59,6 +59,8 @@ An unknown language, key or rule, or a `src` folder that does not exist, stops `
 
 `no-dump`, `no-exit` and `no-syntax-error` skip `vendor` and `node_modules` folders.
 
+`no-dump` reports calls of `var_dump`, `xdebug_var_dump`, `debug_zval_dump`, `dump`, `bdump`, `barDump`, `dd`, and the static `dump`/`barDump` of `VarDumper`, `Debugger`, `Dumper`, `Kint` and `Debug`; `no-exit` reports `exit` and `die`. Both look at PHP code only, not comments, strings or HTML outside `<?php … ?>`, and ignore methods (`$dumper->dump(`, `Yaml::dump(`) and declarations (`function dump(`). They follow symbolic links. Not handled: a double-quoted key inside an interpolation (`"{$a["#x"]}"`), `#[` starting a comment (PHP 7) and data after `__halt_compiler();`.
+
 Then lint your files:
 
 ```console
@@ -96,9 +98,9 @@ Today, the following linters are available:
 
 | Name              | Description                               |
 |-------------------|-------------------------------------------|
-| `no-dump`         | Check for var_dump in code                |
+| `no-dump`         | Check for var_dump, dump or dd in code    |
 | `no-syntax-error` | Check for syntax errors in PHP files      |
-| `no-exit`         | Check for exit() in code                  |
+| `no-exit`         | Check for exit or die in code             |
 | `psr12`           | Check for PSR12 compliance                |
 | `psr1`            | Check for PSR1 compliance                 |
 | `psr2`            | Check for PSR2 compliance                 |

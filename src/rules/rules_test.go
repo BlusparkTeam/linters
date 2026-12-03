@@ -71,6 +71,126 @@ func TestGrepRulesReportMatches(t *testing.T) {
 	}
 }
 
+// no-dump and no-exit report calls of the PHP functions only, not methods, declarations or comments.
+func TestGrepRulesPatterns(t *testing.T) {
+	for _, tc := range []struct {
+		rule    Rule
+		matches []string
+		ignores []string
+	}{
+		{&NoDump{}, []string{
+			"dump($a);", "var_dump($a);", "dd($a);", "DD($a);", "Var_Dump ($a);", "\\dump($a);", "if ($x) { dump($a); }",
+			"xdebug_var_dump($a);", "debug_zval_dump($a);", "bdump($a);", "VarDumper::dump($a);", "\\Tracy\\Debugger::dump($a);",
+			"/** @var Foo $x */ $x = dd($y);", "/* debug */ dump($a);", "/*\n*/ dump($a);", "$x = 2\n    * dump($b);",
+			"#[Attr] function f() { dd($a); }", "$s = 'http://x'; dump($a);", "$s = \"it's\"; dump($a);",
+			"$s = <<<EOT\ndon't\nEOT;\ndump($a);", "?><p>don't</p><?php dump($a);",
+			"\\Tracy\\Debugger::barDump($a);", "\\Tracy\\Dumper::dump($a);", "Kint::dump($a);", "Debug::dump($a);",
+			"VarDumper :: dump($a);", "barDump($a);", "$s = <<<ÉOT\ndon't\nÉOT;\ndump($a);",
+		}, []string{
+			"Yaml::dump($a);", "$dumper->dump($a);", "$dumper?->dump($a);", "$this-> dump($a);", "$dump($a);",
+			"public function dump($a) {}", "function &dd() {}", "my_dump($a);", "Foo\\dump($a);", "$add($a);",
+			"// dump($a);", "# dd($a);", "/* var_dump($a); */", "/*\n  dump($a);\n*/",
+			"new Dump($a);", "$résuméDump($a);", "$x->barDump($a);",
+			"function /* " + strings.Repeat("-", 70) + " */ dump($a) {}", "$this-> /* " + strings.Repeat("-", 70) + " */ dump($a);", "echo \"dump($a)\";", "$s = <<<'EOT'\ndump($a);\nEOT;", "?><p>dump($a);</p>",
+		}},
+		{&NoExit{}, []string{
+			"exit;", "exit(1);", "exit (0);", "die;", "die('x');", "Die();", "$ok or die;", "if ($x) { exit; }",
+			"exit ?>", "if (!$ok) die ?>", "$v = match($y) { default => exit, };", "$x ? exit : 1;", "f($a ?: die);", "[exit]", "#[Attr] function f() { exit; }", "/*\n*/ exit;",
+		}, []string{
+			"$this->exit();", "Foo::die();", "public function exit() {}", "$exit = 1;", "return self::EXIT;",
+			"$this->addOption('exit');", "echo 'exit';", "// exit;", "# die();", "/* exit; */",
+			"enum A { case Die; }", "$exit_code = 1;", "exit_now();", "echo 'exit;';", "$s = <<<EOT\nexit;\nEOT;",
+		}},
+	} {
+		for _, line := range tc.matches {
+			dir := t.TempDir()
+			writeFiles(t, dir, map[string]string{"a.php": "<?php\n" + line + "\n"})
+			if _, err := tc.rule.Execute(config.Config{Path: dir}); err == nil {
+				t.Errorf("%s: %q not reported", tc.rule.Slug(), line)
+			}
+		}
+		for _, line := range tc.ignores {
+			dir := t.TempDir()
+			writeFiles(t, dir, map[string]string{"a.php": "<?php\n" + line + "\n"})
+			if _, err := tc.rule.Execute(config.Config{Path: dir}); err != nil {
+				t.Errorf("%s: %q reported: %v", tc.rule.Slug(), line, err)
+			}
+		}
+	}
+}
+
+// When grep cannot read a file and no listed file holds a call, the error is grep's own: the files
+// it listed only hold a word, not a call.
+func TestGrepRulesReportGrepFailureWithoutCalls(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{"b.php": "<?php $x->add($a);\n", "locked.php": "<?php\n"})
+	if err := os.Chmod(filepath.Join(dir, "locked.php"), 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(filepath.Join(dir, "locked.php"), 0644) })
+	if _, err := os.ReadFile(filepath.Join(dir, "locked.php")); err == nil {
+		t.Skip("running as root: locked.php stays readable")
+	}
+
+	_, err := (&NoDump{}).Execute(config.Config{Path: dir})
+	if err == nil || !strings.Contains(err.Error(), "Permission denied") || strings.Contains(err.Error(), "b.php") {
+		t.Fatalf("err = %v, want grep's error only", err)
+	}
+}
+
+// A file grep listed but that cannot be read is an error.
+func TestGrepRulesReportReadFailure(t *testing.T) {
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "grep"), []byte("#!/bin/sh\necho /does/not/exist.php\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	_, err := (&NoDump{}).Execute(config.Config{Path: t.TempDir()})
+	if err == nil || !strings.Contains(err.Error(), "/does/not/exist.php") {
+		t.Fatalf("err = %v, want the read error", err)
+	}
+}
+
+// A long line of method calls is scanned in linear time.
+func TestGrepRulesScanLongLines(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{"a.php": "<?php " + strings.Repeat("$d->dump($x); ", 20000) + "\n"})
+	start := time.Now()
+	if _, err := (&NoDump{}).Execute(config.Config{Path: dir}); err != nil {
+		t.Fatal(err)
+	}
+	if elapsed := time.Since(start); elapsed > 10*time.Second {
+		t.Errorf("scan took %s", elapsed)
+	}
+}
+
+// Symbolic links are followed, as grep -R does: a src folder linked or holding linked folders.
+func TestGrepRulesFollowSymlinks(t *testing.T) {
+	real := t.TempDir()
+	writeFiles(t, real, map[string]string{"a.php": "<?php dump($a);\n"})
+	root := t.TempDir()
+	if err := os.Symlink(real, filepath.Join(root, "linked")); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{filepath.Join(root, "linked"), root} {
+		if _, err := (&NoDump{}).Execute(config.Config{Path: path}); err == nil || !strings.Contains(err.Error(), "a.php") {
+			t.Errorf("%s: err = %v, want a.php reported", path, err)
+		}
+	}
+}
+
+// Only .php files are searched.
+func TestGrepRulesSkipOtherFiles(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{"a.txt": "<?php dump($a);\n", "b.php.dist": "<?php exit;\n"})
+	for _, rule := range []Rule{&NoDump{}, &NoExit{}} {
+		if _, err := rule.Execute(config.Config{Path: dir}); err != nil {
+			t.Errorf("%s: %v", rule.Slug(), err)
+		}
+	}
+}
+
 // grep exits 2 when it cannot read a file: the files it found are still reported.
 func TestGrepRulesReportMatchesDespiteUnreadableFiles(t *testing.T) {
 	dir := t.TempDir()
@@ -208,7 +328,7 @@ func TestFixReportsStderr(t *testing.T) {
 
 	for _, rule := range []Rule{&Psr1{}, &Psr2{}, &Psr12{}, &PhpCS{}, &Symfony{}, &OxLint{}} {
 		_, err := rule.Fix(config.Config{Path: project, Version: "8.3"})
-		if err == nil || !strings.Contains(err.Error(), "Cannot write to /code/Foo.php") {
+		if err == nil || !strings.Contains(err.Error(), "Cannot write to ") || !strings.Contains(err.Error(), "/Foo.php") {
 			t.Errorf("%s: err = %v, want the fixer stderr", rule.Slug(), err)
 		}
 	}
@@ -543,5 +663,51 @@ func TestShellCommand(t *testing.T) {
 	got := shellCommand([]string{"docker", "-v", "/a b:/data", "it's", "", "--rules=@PSR12"})
 	if want := `docker -v '/a b:/data' 'it'\''s' '' --rules=@PSR12`; got != want {
 		t.Fatalf("shellCommand = %s, want %s", got, want)
+	}
+}
+
+// php-cs-fixer writes its cache in its working folder, the mounted src folder, as root on Linux:
+// lint and fix run without it.
+func TestFixerRulesWriteNoCache(t *testing.T) {
+	calls := filepath.Join(t.TempDir(), "calls.log")
+	fakeDocker(t, `echo "$*" >> "`+calls+`"`)
+	c := config.Config{Path: t.TempDir(), Version: "8.3"}
+
+	for _, rule := range []Rule{&Psr1{}, &Psr2{}, &Psr12{}, &PhpCS{}, &Symfony{}} {
+		os.Remove(calls)
+		rule.Execute(c)
+		rule.Fix(c)
+
+		log, _ := os.ReadFile(calls)
+		for _, call := range strings.Split(strings.TrimSpace(string(log)), "\n") {
+			if !strings.Contains(call, " --using-cache=no") {
+				t.Errorf("%s: docker %s, want --using-cache=no", rule.Slug(), call)
+			}
+		}
+	}
+}
+
+// Without --dry-run, php-cs-fixer exits 0 when it skips files it cannot parse: fix still fails,
+// naming them by their path in the src folder.
+func TestFixReportsFilesNotFixed(t *testing.T) {
+	fakeDocker(t, `echo "Fixed 1 of 2 files"; printf '\nFiles that were not fixed due to errors reported during linting before fixing:\n   1) /code/Broken.php\n' >&2`)
+	c := config.Config{Path: t.TempDir(), Version: "8.3"}
+
+	for _, rule := range []Rule{&Psr1{}, &Psr2{}, &Psr12{}, &PhpCS{}, &Symfony{}} {
+		_, err := rule.Fix(c)
+		if err == nil || !strings.Contains(err.Error(), "1) "+filepath.Join(c.Path, "Broken.php")) {
+			t.Errorf("%s: err = %v, want an error naming Broken.php", rule.Slug(), err)
+		}
+	}
+}
+
+// Only container paths are mapped to the src folder, not a host path holding /code/.
+func TestFixKeepsHostPaths(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "code", "app")
+	fakeDocker(t, `echo "Mounts denied: The path `+path+` is not shared" >&2; exit 125`)
+
+	_, err := (&Psr12{}).Fix(config.Config{Path: path, Version: "8.3"})
+	if err == nil || !strings.Contains(err.Error(), "The path "+path+" is not shared") {
+		t.Fatalf("err = %v, want the host path unchanged", err)
 	}
 }

@@ -3,7 +3,9 @@ package rules
 import (
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
+	"regexp"
 	"strings"
 
 	log "github.com/sirupsen/logrus"
@@ -31,11 +33,18 @@ func ExecuteCommandAndExpectNoResultToBeCorrect(command string) (string, error) 
 	return string(command), nil
 }
 
-// GrepPhpFilesAndExpectNoMatch lists the PHP files under path containing pattern (case-insensitive,
-// vendor and node_modules excluded). No match is correct; matching files are an error listing them,
-// even when grep also failed on some file (exit 2); a failure without any match is returned as is.
-func GrepPhpFilesAndExpectNoMatch(pattern, path string) (string, error) {
-	cmd := exec.Command("grep", "-lRiF", "--include=*.php", "--exclude-dir=vendor", "--exclude-dir=node_modules", "-e", pattern, "--", path)
+// FindPhpCalls lists the PHP files under path (vendor and node_modules excluded) calling a function
+// that call matches, outside comments and strings (see callsIn). grep lists the files holding one of
+// words (case-insensitive), as it follows symbolic links and reports the files it cannot read; only
+// those are read. No call is correct; files with calls are an error listing them, even when grep
+// also failed on some file (exit 2); a failure without any call is returned with grep's stderr only,
+// as the files it listed hold no call.
+func FindPhpCalls(path string, call *regexp.Regexp, words ...string) (string, error) {
+	args := []string{"-lRiF", "--include=*.php", "--exclude-dir=vendor", "--exclude-dir=node_modules"}
+	for _, word := range words {
+		args = append(args, "-e", word)
+	}
+	cmd := exec.Command("grep", append(args, "--", path)...)
 	log.Debug("Running command: ", cmd.String())
 	stdout, err := cmd.Output()
 
@@ -43,14 +52,26 @@ func GrepPhpFilesAndExpectNoMatch(pattern, path string) (string, error) {
 	if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
 		return "", nil
 	}
-	files := strings.TrimSpace(string(stdout))
-	if files == "" {
-		if err == nil {
-			err = fmt.Errorf("grep matched but listed no file")
+	var files []string
+	var readErr error
+	for _, file := range strings.Split(strings.TrimSpace(string(stdout)), "\n") {
+		if file == "" {
+			continue
 		}
-		return "", withOutput(err, stdout, shellCommand(cmd.Args))
+		content, fileErr := os.ReadFile(file)
+		if fileErr != nil {
+			readErr = errors.Join(readErr, fileErr)
+		} else if callsIn(call, string(content)) {
+			files = append(files, file)
+		}
 	}
-	return files, fmt.Errorf("found in: %s", strings.ReplaceAll(files, "\n", ", "))
+	if len(files) > 0 {
+		return strings.Join(files, "\n"), fmt.Errorf("found in: %s", strings.Join(files, ", "))
+	}
+	if err != nil {
+		return "", withOutput(err, nil, shellCommand(cmd.Args))
+	}
+	return "", readErr
 }
 
 // withOutput adds to err the stdout and the stderr (captured by exec.Cmd.Output) of the failed

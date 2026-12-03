@@ -8,9 +8,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/Consoneo/linters/src/config"
+	log "github.com/sirupsen/logrus"
 )
 
 // fixerFileOutput represents a file entry in PHP-CS-Fixer JSON output
@@ -85,9 +87,31 @@ func fixerImage(version string) string {
 	return "ghcr.io/php-cs-fixer/php-cs-fixer:" + tag
 }
 
-// runFixer runs `php-cs-fixer <action> --rules=<ruleSet>` (action: check or fix) on c.Path.
+// containerPath matches /code/ at the start of a path: a path in the container of runFixer.
+var containerPath = regexp.MustCompile(`(^|[\s'"(=:])/code/`)
+
+// runFixer runs `php-cs-fixer <action> --rules=<ruleSet>` (action: check or fix) on c.Path, without
+// cache: php-cs-fixer would write it in its working folder /code, the src folder, owned by root.
+// Without --dry-run, php-cs-fixer exits 0 when it skips files it cannot parse: the list of files
+// it did not fix, on stderr, makes the run fail too. A failure names the files by their path in
+// c.Path, not in the container.
 func runFixer(c config.Config, action, ruleSet string) (string, error) {
-	return runCommand(exec.Command("docker", "run", "--rm", "--quiet", "-v", c.Path+":/code", fixerImage(c.Version), action, "--rules="+ruleSet, "."))
+	cmd := exec.Command("docker", "run", "--rm", "--quiet", "-v", c.Path+":/code", fixerImage(c.Version), action, "--rules="+ruleSet, "--using-cache=no", ".")
+	log.Debug("Running command: ", cmd.String())
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	if err == nil && strings.Contains(stderr.String(), "not fixed due to errors") {
+		err = errors.New("some files were not fixed")
+	}
+	if err != nil {
+		output := containerPath.ReplaceAllStringFunc(stdout.String()+"\n"+stderr.String(), func(path string) string {
+			return strings.TrimSuffix(path, "/code/") + c.Path + "/"
+		})
+		return stdout.String(), withOutput(err, []byte(output), shellCommand(cmd.Args))
+	}
+	return stdout.String(), nil
 }
 
 // fixerDryRun runs php-cs-fixer in dry-run with the given rule set and returns one result per hunk to fix.
