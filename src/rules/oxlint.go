@@ -121,13 +121,10 @@ func (o *OxLint) ExecuteDetailed(c config.Config) ([]LintResult, error) {
 	// No parseable diagnostic (missing node_modules, native binding, docker...): show the raw output
 	if len(results) == 0 {
 		raw := strings.TrimSpace(stdout.String() + "\n" + stderr.String())
-		if len(raw) > 500 {
-			raw = raw[:500] + "..."
-		}
 		results = append(results, LintResult{
 			Rule:     o.Slug(),
 			File:     c.Path,
-			Message:  "oxlint: " + raw,
+			Message:  "oxlint: " + lastOutput(raw),
 			Severity: "error",
 		})
 	}
@@ -161,7 +158,7 @@ func (o *OxLint) Fix(c config.Config) (string, error) {
 	if err != nil {
 		// the errors left are on stdout
 		if msg := strings.TrimSpace(stdout.String() + "\n" + stderr.String()); msg != "" {
-			err = fmt.Errorf("%w: %s", err, msg)
+			err = fmt.Errorf("%w: %s", err, lastOutput(msg))
 		}
 	}
 	return stdout.String(), err

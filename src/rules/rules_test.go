@@ -1,6 +1,9 @@
 package rules
 
 import (
+	"errors"
+	"fmt"
+	"unicode/utf8"
 	"os"
 	"path/filepath"
 	"strings"
@@ -354,6 +357,35 @@ func TestFailuresReportStdout(t *testing.T) {
 	for name, execute := range run {
 		if _, err := execute(); err == nil || !strings.Contains(err.Error(), "Foo.php:3 Undefined variable") {
 			t.Errorf("%s: err = %v, want the stdout diagnostic", name, err)
+		}
+	}
+}
+
+// A failure keeps the end of a long output, where tools print their errors, not all of it.
+func TestFailuresTruncateOutput(t *testing.T) {
+	long := `echo first-line; yes é | head -2000; echo "Fatal: the real error"; exit 1`
+	fakeDocker(t, long)
+	project := t.TempDir()
+	writeFiles(t, project, map[string]string{"node_modules/oxlint/package.json": `{"version":"1.0.0"}`})
+	c := config.Config{Path: project, Version: "8.3"}
+
+	run := map[string]func() (string, error){
+		"custom command": (&CustomCommand{Command: long}).Execute,
+		"phpstan":        func() (string, error) { return (&PhpStan{}).Execute(c) },
+		"oxlint fix":     func() (string, error) { return (&OxLint{}).Fix(c) },
+		"oxlint lint": func() (string, error) {
+			results, err := (&OxLint{}).ExecuteDetailed(c)
+			if len(results) == 1 {
+				err = errors.New(results[0].Message)
+			}
+			return "", err
+		},
+	}
+	for name, execute := range run {
+		_, err := execute()
+		if err == nil || !strings.HasSuffix(err.Error(), "Fatal: the real error") || strings.Contains(err.Error(), "first-line") ||
+			len(err.Error()) > 600 || !utf8.ValidString(err.Error()) {
+			t.Errorf("%s: err = %q (%d bytes), want the end of the output only", name, err, len(fmt.Sprint(err)))
 		}
 	}
 }

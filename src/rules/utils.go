@@ -62,9 +62,21 @@ func withOutput(err error, stdout []byte) error {
 		output += "\n" + string(exitErr.Stderr)
 	}
 	if output = strings.TrimSpace(output); output != "" {
-		return fmt.Errorf("%w: %s", err, output)
+		return fmt.Errorf("%w: %s", err, lastOutput(output))
 	}
 	return err
+}
+
+// maxOutput is the most bytes of a tool's output a failure reports.
+const maxOutput = 500
+
+// lastOutput keeps the end of a long output, where tools print their errors (after banners and
+// progress), so that a failure does not flood the summary.
+func lastOutput(output string) string {
+	if len(output) <= maxOutput {
+		return output
+	}
+	return "..." + strings.ToValidUTF8(output[len(output)-maxOutput:], "")
 }
 
 // runCommand runs cmd, its arguments passed as is (no shell), and returns its stdout.

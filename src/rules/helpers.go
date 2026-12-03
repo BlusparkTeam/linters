@@ -125,9 +125,7 @@ func fixerDryRun(c config.Config, ruleSet, ruleSlug, ruleName string) ([]LintRes
 			rawOutput = strings.TrimSpace(stdout.String())
 		}
 		// keep the end: php-cs-fixer prints its banner first and the files it could not parse last
-		if len(rawOutput) > 500 {
-			rawOutput = "..." + strings.ToValidUTF8(rawOutput[len(rawOutput)-500:], "")
-		}
+		rawOutput = lastOutput(rawOutput)
 		results = append(results, LintResult{
 			Rule:     ruleSlug,
 			File:     c.Path,
