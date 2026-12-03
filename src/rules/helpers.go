@@ -87,7 +87,7 @@ func fixerImage(version string) string {
 
 // runFixer runs `php-cs-fixer <action> --rules=<ruleSet>` (action: check or fix) on c.Path.
 func runFixer(c config.Config, action, ruleSet string) (string, error) {
-	return runCommand(exec.Command("docker", "run", "--rm", "-v", c.Path+":/code", fixerImage(c.Version), action, "--rules="+ruleSet, "."))
+	return runCommand(exec.Command("docker", "run", "--rm", "--quiet", "-v", c.Path+":/code", fixerImage(c.Version), action, "--rules="+ruleSet, "."))
 }
 
 // fixerDryRun runs php-cs-fixer in dry-run with the given rule set and returns one result per hunk to fix.
@@ -96,7 +96,7 @@ func runFixer(c config.Config, action, ruleSet string) (string, error) {
 // parsed violation means some files were not checked, reported as an error with stderr.
 func fixerDryRun(c config.Config, ruleSet, ruleSlug, ruleName string) ([]LintResult, error) {
 	cmd := exec.Command(
-		"docker", "run", "--rm",
+		"docker", "run", "--rm", "--quiet",
 		"-v", c.Path+":/app",
 		"ghcr.io/php-cs-fixer/php-cs-fixer:3-php"+c.Version,
 		"fix", "/app",

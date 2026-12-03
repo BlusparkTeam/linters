@@ -390,19 +390,30 @@ func TestFixerVersionOverride(t *testing.T) {
 	}
 }
 
-// Tools that print their diagnostics on stdout: a failure still says why.
+// Tools that print their diagnostics on stdout: a failure still says why, even when docker first
+// pulls the image (its progress, on stderr, is silenced by --quiet).
 func TestFailuresReportStdout(t *testing.T) {
-	fakeDocker(t, `echo "Foo.php:3 Undefined variable"; exit 1`)
+	fakeDocker(t, `quiet=; for arg; do [ "$arg" = --quiet ] && quiet=1; done
+[ -n "$quiet" ] || yes "abc123: Pulling fs layer" | head -100 >&2
+echo "Foo.php:3 Undefined variable"; exit 1`)
 	project := t.TempDir()
 	writeFiles(t, project, map[string]string{"node_modules/oxlint/package.json": `{"version":"1.0.0"}`})
 	c := config.Config{Path: project, Version: "8.3"}
 
 	run := map[string]func() (string, error){
-		"custom command": (&CustomCommand{Command: `echo "Foo.php:3 Undefined variable"; exit 1`}).Execute,
-		"phpstan":        func() (string, error) { return (&PhpStan{}).Execute(c) },
-		"eslint":         func() (string, error) { return (&EsLint{}).Execute(c) },
-		"phpcs fix":      func() (string, error) { return (&PhpCS{}).Fix(c) },
-		"oxlint fix":     func() (string, error) { return (&OxLint{}).Fix(c) },
+		"custom command":  (&CustomCommand{Command: `echo "Foo.php:3 Undefined variable"; exit 1`}).Execute,
+		"phpstan":         func() (string, error) { return (&PhpStan{}).Execute(c) },
+		"eslint":          func() (string, error) { return (&EsLint{}).Execute(c) },
+		"phpcs fix":       func() (string, error) { return (&PhpCS{}).Fix(c) },
+		"oxlint fix":      func() (string, error) { return (&OxLint{}).Fix(c) },
+		"no-syntax-error": func() (string, error) { return (&NoSyntaxError{}).Execute(c) },
+		"oxlint lint": func() (string, error) {
+			results, err := (&OxLint{}).ExecuteDetailed(c)
+			if len(results) == 1 {
+				err = errors.New(results[0].Message)
+			}
+			return "", err
+		},
 	}
 	for name, execute := range run {
 		if _, err := execute(); err == nil || !strings.Contains(err.Error(), "Foo.php:3 Undefined variable") {

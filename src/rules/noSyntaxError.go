@@ -19,7 +19,7 @@ const noSyntaxErrorScript = `find /data \( -name vendor -o -name node_modules \)
 // Execute reports the output of php -l for each file with a syntax error. A non-zero exit comes from
 // docker or find, not from a syntax error.
 func (o *NoSyntaxError) Execute(config config.Config) (string, error) {
-	cmd := exec.Command("docker", "run", "--rm", "-v", config.Path+":/data", "php:"+config.Version+"-cli", "sh", "-c", noSyntaxErrorScript)
+	cmd := exec.Command("docker", "run", "--rm", "--quiet", "-v", config.Path+":/data", "php:"+config.Version+"-cli", "sh", "-c", noSyntaxErrorScript)
 	log.Debug("Running command: ", cmd.String())
 	// stdout only: stderr also holds docker's image pull progress
 	output, err := cmd.Output()

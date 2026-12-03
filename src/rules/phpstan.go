@@ -10,7 +10,7 @@ type PhpStan struct {
 }
 
 func (o *PhpStan) Execute(c config.Config) (string, error) {
-	return runCommand(exec.Command("docker", "run", "--rm", "-v", c.Path+":/app", "ghcr.io/phpstan/phpstan", "analyse", "."))
+	return runCommand(exec.Command("docker", "run", "--rm", "--quiet", "-v", c.Path+":/app", "ghcr.io/phpstan/phpstan", "analyse", "."))
 }
 
 func (o *PhpStan) Name() string {

@@ -84,7 +84,7 @@ if [ $? -eq 127 ]; then
 fi
 flock -u 9
 npx_oxlint "cd /data && oxlint` + oxlintArgs + `"`
-	cmd := exec.Command("docker", "run", "--rm",
+	cmd := exec.Command("docker", "run", "--rm", "--quiet",
 		"-v", c.Path+":/data", "-v", "linters-npm-cache:/root/.npm",
 		"-e", "OXLINT_VERSION="+version,
 		"node:"+c.Version+"-slim", "sh", "-c", script)
