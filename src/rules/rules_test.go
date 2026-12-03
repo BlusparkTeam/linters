@@ -84,19 +84,22 @@ func TestGrepRulesPatterns(t *testing.T) {
 			"/** @var Foo $x */ $x = dd($y);", "/* debug */ dump($a);", "/*\n*/ dump($a);", "$x = 2\n    * dump($b);",
 			"#[Attr] function f() { dd($a); }", "$s = 'http://x'; dump($a);", "$s = \"it's\"; dump($a);",
 			"$s = <<<EOT\ndon't\nEOT;\ndump($a);", "?><p>don't</p><?php dump($a);",
+			"\\Tracy\\Debugger::barDump($a);", "\\Tracy\\Dumper::dump($a);", "Kint::dump($a);", "Debug::dump($a);",
+			"VarDumper :: dump($a);", "barDump($a);", "$s = <<<ÉOT\ndon't\nÉOT;\ndump($a);",
 		}, []string{
 			"Yaml::dump($a);", "$dumper->dump($a);", "$dumper?->dump($a);", "$this-> dump($a);", "$dump($a);",
 			"public function dump($a) {}", "function &dd() {}", "my_dump($a);", "Foo\\dump($a);", "$add($a);",
 			"// dump($a);", "# dd($a);", "/* var_dump($a); */", "/*\n  dump($a);\n*/",
-			"new Dump($a);", "$résuméDump($a);", "echo \"dump($a)\";", "$s = <<<'EOT'\ndump($a);\nEOT;", "?><p>dump($a);</p>",
+			"new Dump($a);", "$résuméDump($a);", "$x->barDump($a);",
+			"function /* " + strings.Repeat("-", 70) + " */ dump($a) {}", "$this-> /* " + strings.Repeat("-", 70) + " */ dump($a);", "echo \"dump($a)\";", "$s = <<<'EOT'\ndump($a);\nEOT;", "?><p>dump($a);</p>",
 		}},
 		{&NoExit{}, []string{
 			"exit;", "exit(1);", "exit (0);", "die;", "die('x');", "Die();", "$ok or die;", "if ($x) { exit; }",
-			"exit ?>", "if (!$ok) die ?>", "#[Attr] function f() { exit; }", "/*\n*/ exit;",
+			"exit ?>", "if (!$ok) die ?>", "$v = match($y) { default => exit, };", "$x ? exit : 1;", "f($a ?: die);", "[exit]", "#[Attr] function f() { exit; }", "/*\n*/ exit;",
 		}, []string{
 			"$this->exit();", "Foo::die();", "public function exit() {}", "$exit = 1;", "return self::EXIT;",
 			"$this->addOption('exit');", "echo 'exit';", "// exit;", "# die();", "/* exit; */",
-			"enum A { case Die; }", "echo 'exit;';", "$s = <<<EOT\nexit;\nEOT;",
+			"enum A { case Die; }", "$exit_code = 1;", "exit_now();", "echo 'exit;';", "$s = <<<EOT\nexit;\nEOT;",
 		}},
 	} {
 		for _, line := range tc.matches {
@@ -113,6 +116,39 @@ func TestGrepRulesPatterns(t *testing.T) {
 				t.Errorf("%s: %q reported: %v", tc.rule.Slug(), line, err)
 			}
 		}
+	}
+}
+
+// When grep cannot read a file and no listed file holds a call, the error is grep's own: the files
+// it listed only hold a word, not a call.
+func TestGrepRulesReportGrepFailureWithoutCalls(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{"b.php": "<?php $x->add($a);\n", "locked.php": "<?php\n"})
+	if err := os.Chmod(filepath.Join(dir, "locked.php"), 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(filepath.Join(dir, "locked.php"), 0644) })
+	if _, err := os.ReadFile(filepath.Join(dir, "locked.php")); err == nil {
+		t.Skip("running as root: locked.php stays readable")
+	}
+
+	_, err := (&NoDump{}).Execute(config.Config{Path: dir})
+	if err == nil || !strings.Contains(err.Error(), "Permission denied") || strings.Contains(err.Error(), "b.php") {
+		t.Fatalf("err = %v, want grep's error only", err)
+	}
+}
+
+// A file grep listed but that cannot be read is an error.
+func TestGrepRulesReportReadFailure(t *testing.T) {
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "grep"), []byte("#!/bin/sh\necho /does/not/exist.php\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	_, err := (&NoDump{}).Execute(config.Config{Path: t.TempDir()})
+	if err == nil || !strings.Contains(err.Error(), "/does/not/exist.php") {
+		t.Fatalf("err = %v, want the read error", err)
 	}
 }
 
@@ -662,5 +698,16 @@ func TestFixReportsFilesNotFixed(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "1) "+filepath.Join(c.Path, "Broken.php")) {
 			t.Errorf("%s: err = %v, want an error naming Broken.php", rule.Slug(), err)
 		}
+	}
+}
+
+// Only container paths are mapped to the src folder, not a host path holding /code/.
+func TestFixKeepsHostPaths(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "code", "app")
+	fakeDocker(t, `echo "Mounts denied: The path `+path+` is not shared" >&2; exit 125`)
+
+	_, err := (&Psr12{}).Fix(config.Config{Path: path, Version: "8.3"})
+	if err == nil || !strings.Contains(err.Error(), "The path "+path+" is not shared") {
+		t.Fatalf("err = %v, want the host path unchanged", err)
 	}
 }

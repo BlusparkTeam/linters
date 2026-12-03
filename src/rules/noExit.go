@@ -6,9 +6,9 @@ import (
 	"github.com/Consoneo/linters/src/config"
 )
 
-// exitCall matches exit or die (its alias), with or without arguments, ending a statement or a
-// PHP block.
-var exitCall = regexp.MustCompile(`(?i)\b(exit|die)\s*([;(]|\?>)`)
+// exitCall matches exit or die (its alias): both are reserved words, so a match is a call, a
+// statement (`exit;`) or an expression (`default => exit,`), unless notCall excludes it.
+var exitCall = regexp.MustCompile(`(?i)\b(exit|die)\b`)
 
 type NoExit struct {
 }

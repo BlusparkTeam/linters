@@ -6,9 +6,9 @@ import (
 	"github.com/Consoneo/linters/src/config"
 )
 
-// dumpCall matches a call of var_dump, xdebug_var_dump, debug_zval_dump, dump (Symfony), bdump
-// (Tracy) or dd (Symfony, Laravel).
-var dumpCall = regexp.MustCompile(`(?i)\b(var_dump|xdebug_var_dump|debug_zval_dump|dump|bdump|dd)\s*\(`)
+// dumpCall matches a call of var_dump, xdebug_var_dump, debug_zval_dump, dump (Symfony), bdump and
+// barDump (Tracy) or dd (Symfony, Laravel).
+var dumpCall = regexp.MustCompile(`(?i)\b(var_dump|xdebug_var_dump|debug_zval_dump|dump|bdump|bardump|dd)\s*\(`)
 
 type NoDump struct {
 }

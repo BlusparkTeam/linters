@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/Consoneo/linters/src/config"
@@ -86,6 +87,9 @@ func fixerImage(version string) string {
 	return "ghcr.io/php-cs-fixer/php-cs-fixer:" + tag
 }
 
+// containerPath matches /code/ at the start of a path: a path in the container of runFixer.
+var containerPath = regexp.MustCompile(`(^|[\s'"(=:])/code/`)
+
 // runFixer runs `php-cs-fixer <action> --rules=<ruleSet>` (action: check or fix) on c.Path, without
 // cache: php-cs-fixer would write it in its working folder /code, the src folder, owned by root.
 // Without --dry-run, php-cs-fixer exits 0 when it skips files it cannot parse: the list of files
@@ -102,7 +106,9 @@ func runFixer(c config.Config, action, ruleSet string) (string, error) {
 		err = errors.New("some files were not fixed")
 	}
 	if err != nil {
-		output := strings.ReplaceAll(stdout.String()+"\n"+stderr.String(), "/code/", c.Path+"/")
+		output := containerPath.ReplaceAllStringFunc(stdout.String()+"\n"+stderr.String(), func(path string) string {
+			return strings.TrimSuffix(path, "/code/") + c.Path + "/"
+		})
 		return stdout.String(), withOutput(err, []byte(output), shellCommand(cmd.Args))
 	}
 	return stdout.String(), nil

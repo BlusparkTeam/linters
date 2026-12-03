@@ -37,7 +37,8 @@ func ExecuteCommandAndExpectNoResultToBeCorrect(command string) (string, error) 
 // that call matches, outside comments and strings (see callsIn). grep lists the files holding one of
 // words (case-insensitive), as it follows symbolic links and reports the files it cannot read; only
 // those are read. No call is correct; files with calls are an error listing them, even when grep
-// also failed on some file (exit 2); a failure without any call is returned as is.
+// also failed on some file (exit 2); a failure without any call is returned with grep's stderr only,
+// as the files it listed hold no call.
 func FindPhpCalls(path string, call *regexp.Regexp, words ...string) (string, error) {
 	args := []string{"-lRiF", "--include=*.php", "--exclude-dir=vendor", "--exclude-dir=node_modules"}
 	for _, word := range words {
@@ -68,7 +69,7 @@ func FindPhpCalls(path string, call *regexp.Regexp, words ...string) (string, er
 		return strings.Join(files, "\n"), fmt.Errorf("found in: %s", strings.Join(files, ", "))
 	}
 	if err != nil {
-		return "", withOutput(err, stdout, shellCommand(cmd.Args))
+		return "", withOutput(err, nil, shellCommand(cmd.Args))
 	}
 	return "", readErr
 }

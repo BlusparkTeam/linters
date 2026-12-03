@@ -11,18 +11,22 @@ var (
 	// (`function dump(`), a class (`new Dump(`), an enum case (`case Die;`) or the end of an
 	// identifier PHP allows but `\b` does not see (non-ASCII letters).
 	notCall = regexp.MustCompile(`(?i)((->|::|\b(function\s*&?|new|case))\s*|\$|\w\\|[^\x00-\x7f])$`)
-	// dumperCall matches the end of the code before the static dump of Symfony's VarDumper and Tracy.
-	dumperCall   = regexp.MustCompile(`(?i)\b(VarDumper|Debugger)::$`)
-	heredocStart = regexp.MustCompile(`^<<<[ \t]*(["']?)(\w+)["']?\r?\n`)
+	// dumperCall matches the end of the code before a static dump of Symfony's VarDumper, Tracy's
+	// Debugger and Dumper, Kint or Doctrine's Debug.
+	dumperCall = regexp.MustCompile(`(?i)\b(VarDumper|Debugger|Dumper|Kint|Debug)\s*::\s*$`)
+	// heredocStart matches the start of a heredoc or nowdoc, its label (non-ASCII letters allowed)
+	// in group 2.
+	heredocStart = regexp.MustCompile(`^<<<[ \t]*(["']?)([A-Za-z_\x{80}-\x{10FFFF}][\w\x{80}-\x{10FFFF}]*)["']?\r?\n`)
 )
 
 // callsIn tells whether the PHP code of content (see phpCode) holds a match of call that is a
-// function call (see notCall). Only the code just before a match is looked at, so that long lines
-// are scanned in linear time.
+// function call (see notCall). Only the code just before a match, blanks trimmed (comments are
+// blanked out), is looked at, so that long lines are scanned in linear time.
 func callsIn(call *regexp.Regexp, content string) bool {
 	code := phpCode(content)
 	for _, match := range call.FindAllStringIndex(code, -1) {
-		before := code[max(0, match[0]-64):match[0]]
+		before := strings.TrimRight(code[:match[0]], " \t\r\n")
+		before = before[max(0, len(before)-64):]
 		if dumperCall.MatchString(before) || !notCall.MatchString(before) {
 			return true
 		}
@@ -82,7 +86,7 @@ func phpCode(src string) string {
 				break
 			}
 			end = len(src)
-			closing := regexp.MustCompile(`(?m)^[ \t]*` + start[2] + `\b`)
+			closing := regexp.MustCompile(`(?m)^[ \t]*` + regexp.QuoteMeta(start[2]) + `([^\w\x{80}-\x{10FFFF}]|$)`)
 			if loc := closing.FindStringIndex(src[i+len(start[0]):]); loc != nil {
 				end = i + len(start[0]) + loc[1]
 			}

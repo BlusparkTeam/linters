@@ -59,7 +59,7 @@ An unknown language, key or rule, or a `src` folder that does not exist, stops `
 
 `no-dump`, `no-exit` and `no-syntax-error` skip `vendor` and `node_modules` folders.
 
-`no-dump` reports calls of `var_dump`, `xdebug_var_dump`, `debug_zval_dump`, `dump`, `bdump`, `dd`, `VarDumper::dump` and `Debugger::dump`; `no-exit` reports `exit` and `die` followed by `;`, `(` or `?>`. Both look at PHP code only, not comments, strings or HTML outside `<?php … ?>`, and ignore methods (`$dumper->dump(`, `Yaml::dump(`) and declarations (`function dump(`). Like the other rules they follow symbolic links.
+`no-dump` reports calls of `var_dump`, `xdebug_var_dump`, `debug_zval_dump`, `dump`, `bdump`, `barDump`, `dd`, and the static `dump`/`barDump` of `VarDumper`, `Debugger`, `Dumper`, `Kint` and `Debug`; `no-exit` reports `exit` and `die`. Both look at PHP code only, not comments, strings or HTML outside `<?php … ?>`, and ignore methods (`$dumper->dump(`, `Yaml::dump(`) and declarations (`function dump(`). They follow symbolic links. Not handled: a double-quoted key inside an interpolation (`"{$a["#x"]}"`), `#[` starting a comment (PHP 7) and data after `__halt_compiler();`.
 
 Then lint your files:
 
