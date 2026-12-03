@@ -132,3 +132,44 @@ func TestNoSyntaxErrorReportsDockerFailure(t *testing.T) {
 		t.Fatalf("err = %v, want the docker error", err)
 	}
 }
+
+const fixerDiff = `{"files":[{"name":"/app/Foo.php","diff":"@@ -3,1 +3,1 @@\n-bad\n+good\n"}]}`
+
+func TestFixerDryRun(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		docker     string
+		violations int // results located in a file
+		failure    string
+	}{
+		{"clean", `echo '{"files":[]}'`, 0, ""},
+		{"violations", `printf '%s' '` + fixerDiff + `'; exit 8`, 1, ""},
+		{"unparsable files", `echo '{"files":[]}'; yes banner | head -100 >&2; echo "Files that were not fixed due to errors" >&2; exit 4`, 0, "Files that were not fixed"},
+		{"violations and unparsable files", `printf '%s' '` + fixerDiff + `'; echo "Files that were not fixed due to errors" >&2; exit 12`, 1, "Files that were not fixed"},
+		{"docker failure", `echo "pull access denied" >&2; exit 125`, 0, "pull access denied"},
+	} {
+		fakeDocker(t, tc.docker)
+		for _, rule := range []DetailedRule{&Psr1{}, &Psr2{}, &Psr12{}} {
+			results, err := rule.ExecuteDetailed(config.Config{Path: "/project", Version: "8.3"})
+
+			violations, failures := 0, 0
+			for _, r := range results {
+				if r.Line > 0 {
+					violations++
+				} else if strings.Contains(r.Message, tc.failure) {
+					failures++
+				}
+			}
+			wantFailures := 0
+			if tc.failure != "" {
+				wantFailures = 1
+			}
+			if violations != tc.violations || failures != wantFailures || len(results) != violations+failures {
+				t.Errorf("%s / %s: results = %+v, want %d violation(s) and %d failure with %q", tc.name, rule.Slug(), results, tc.violations, wantFailures, tc.failure)
+			}
+			if (err != nil) != (len(results) > 0) {
+				t.Errorf("%s / %s: err = %v with %d result(s)", tc.name, rule.Slug(), err, len(results))
+			}
+		}
+	}
+}
