@@ -208,7 +208,7 @@ func TestFixReportsStderr(t *testing.T) {
 
 	for _, rule := range []Rule{&Psr1{}, &Psr2{}, &Psr12{}, &PhpCS{}, &Symfony{}, &OxLint{}} {
 		_, err := rule.Fix(config.Config{Path: project, Version: "8.3"})
-		if err == nil || !strings.Contains(err.Error(), "Cannot write to /code/Foo.php") {
+		if err == nil || !strings.Contains(err.Error(), "Cannot write to ") || !strings.Contains(err.Error(), "/Foo.php") {
 			t.Errorf("%s: err = %v, want the fixer stderr", rule.Slug(), err)
 		}
 	}
@@ -563,6 +563,20 @@ func TestFixerRulesWriteNoCache(t *testing.T) {
 			if !strings.Contains(call, " --using-cache=no") {
 				t.Errorf("%s: docker %s, want --using-cache=no", rule.Slug(), call)
 			}
+		}
+	}
+}
+
+// Without --dry-run, php-cs-fixer exits 0 when it skips files it cannot parse: fix still fails,
+// naming them by their path in the src folder.
+func TestFixReportsFilesNotFixed(t *testing.T) {
+	fakeDocker(t, `echo "Fixed 1 of 2 files"; printf '\nFiles that were not fixed due to errors reported during linting before fixing:\n   1) /code/Broken.php\n' >&2`)
+	c := config.Config{Path: t.TempDir(), Version: "8.3"}
+
+	for _, rule := range []Rule{&Psr1{}, &Psr2{}, &Psr12{}, &PhpCS{}, &Symfony{}} {
+		_, err := rule.Fix(c)
+		if err == nil || !strings.Contains(err.Error(), "1) "+filepath.Join(c.Path, "Broken.php")) {
+			t.Errorf("%s: err = %v, want an error naming Broken.php", rule.Slug(), err)
 		}
 	}
 }
