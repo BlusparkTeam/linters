@@ -122,6 +122,14 @@ func TestRunRuleReportsNothingOnSuccess(t *testing.T) {
 // setupProject creates a project using the given .linters.yaml, with a fake docker on the PATH that
 // answers --version, logs any other call to the returned file and fails.
 func setupProject(t *testing.T, lintersYaml string) string {
+	dockerLog := filepath.Join(t.TempDir(), "docker.log")
+	setupProjectWithDocker(t, lintersYaml, "#!/bin/sh\nif [ \"$1\" = --version ]; then echo fake; exit 0; fi\necho \"$@\" >> "+dockerLog+"\nexit 1\n")
+	return dockerLog
+}
+
+// setupProjectWithDocker creates a project with a src folder, using the given .linters.yaml and fake
+// docker script, and makes it the current directory. It returns the project directory.
+func setupProjectWithDocker(t *testing.T, lintersYaml, fakeDocker string) string {
 	dir := t.TempDir()
 	for _, sub := range []string{"bin", "src"} {
 		if err := os.Mkdir(filepath.Join(dir, sub), 0755); err != nil {
@@ -129,8 +137,6 @@ func setupProject(t *testing.T, lintersYaml string) string {
 		}
 	}
 
-	dockerLog := filepath.Join(dir, "docker.log")
-	fakeDocker := "#!/bin/sh\nif [ \"$1\" = --version ]; then echo fake; exit 0; fi\necho \"$@\" >> " + dockerLog + "\nexit 1\n"
 	if err := os.WriteFile(filepath.Join(dir, "bin", "docker"), []byte(fakeDocker), 0755); err != nil {
 		t.Fatal(err)
 	}
@@ -149,7 +155,7 @@ func setupProject(t *testing.T, lintersYaml string) string {
 	}
 	t.Cleanup(func() { os.Chdir(wd) })
 
-	return dockerLog
+	return dir
 }
 
 func phpConfig(rule string) string {
@@ -206,5 +212,32 @@ func TestLintRunsCommandsOncePerLanguage(t *testing.T) {
 				t.Fatalf("command ran %d time(s), want 1", got)
 			}
 		})
+	}
+}
+
+// In fix mode, fixers run one at a time, in the order of .linters.yaml: the fake docker fails if
+// another fix is still running.
+func TestFixRunsFixersOneAtATime(t *testing.T) {
+	marks := t.TempDir()
+	fixes := filepath.Join(marks, "fixes.log")
+	script := `#!/bin/sh
+[ "$1" = run ] || exit 0
+mkdir "` + marks + `/running" || { echo overlap >> "` + fixes + `"; exit 1; }
+for arg; do case "$arg" in --rules=*) echo "$arg" >> "` + fixes + `" ;; esac; done
+sleep 0.2
+rmdir "` + marks + `/running"
+`
+	setupProjectWithDocker(t, "lints:\n  php:\n    version: \"8.3\"\n    src: [src]\n    rules: [symfony, psr12, psr1]\n", script)
+
+	if err := (&Analyse{}).Fix(); err != nil {
+		t.Fatalf("Fix() = %v, want nil", err)
+	}
+
+	log, err := os.ReadFile(fixes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "--rules=@Symfony\n--rules=@PSR12\n--rules=@PSR1\n"; string(log) != want {
+		t.Fatalf("fixes = %q, want %q", log, want)
 	}
 }

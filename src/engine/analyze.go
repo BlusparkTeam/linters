@@ -90,9 +90,8 @@ func (o *Analyse) executeLint(lintType string) error {
 	sm := ysmrr.NewSpinnerManager()
 	sm.Start()
 
-	// Start channels
-	var wg sync.WaitGroup
-	ch := make(chan []LintResult)
+	// Each job runs a rule on a src folder, or a custom command
+	var jobs []func() []LintResult
 
 	for _, lang := range languages {
 		language := lang.name
@@ -103,30 +102,24 @@ func (o *Analyse) executeLint(lintType string) error {
 		}
 
 		for _, dir := range lang.src {
-			availableRules := rules.Rules()
-			for _, availableRule := range availableRules {
-
-				for _, rule := range lang.rules {
+			for _, rule := range lang.rules {
+				for _, availableRule := range rules.Rules() {
 
 					// if not applyable (same slug, pass)
 					if availableRule.Slug() != rule {
 						continue
 					}
 
-					wg.Add(1)
-					go func(rule string) {
-						defer wg.Done()
+					// own copy: jobs of several src folders must not share Path
+					executionConfig := executionConfig
+					executionConfig.Path = dir
 
+					jobs = append(jobs, func() []LintResult {
 						spinner := sm.AddSpinner("(" + language + ") " + availableRule.Name())
-
-						// own copy: goroutines of several src folders must not share Path
-						executionConfig := executionConfig
-						executionConfig.Path = dir
 
 						if lintType != "lint" && !availableRule.CanFix() {
 							spinner.UpdateMessage("skipped: " + availableRule.Name())
-							ch <- []LintResult{}
-							return
+							return []LintResult{}
 						}
 
 						results, err := runRule(availableRule, lintType, executionConfig)
@@ -136,18 +129,15 @@ func (o *Analyse) executeLint(lintType string) error {
 							spinner.Complete()
 						}
 
-						ch <- results
-					}(rule)
+						return results
+					})
 				}
 			}
 		}
 
 		// custom commands: once per language, they do not depend on src
 		for _, command := range lang.commands {
-			wg.Add(1)
-			go func(command string) {
-				defer wg.Done()
-
+			jobs = append(jobs, func() []LintResult {
 				spinner := sm.AddSpinner("(" + language + ") " + command)
 
 				customCommand := rules.CustomCommand{Command: command}
@@ -168,13 +158,31 @@ func (o *Analyse) executeLint(lintType string) error {
 						Severity: "error",
 					})
 				}
-				ch <- results
-			}(command)
+				return results
+			})
 		}
 	}
 
+	// Lint jobs run in parallel. Fix jobs rewrite files, so they run one at a time: two fixers must
+	// never rewrite the same file at once. Order: php, javascript, css, html; for each, every src
+	// folder with the rules in their .linters.yaml order, then the custom commands.
+	ch := make(chan []LintResult)
 	go func() {
-		wg.Wait()
+		if lintType == "lint" {
+			var wg sync.WaitGroup
+			for _, job := range jobs {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					ch <- job()
+				}()
+			}
+			wg.Wait()
+		} else {
+			for _, job := range jobs {
+				ch <- job()
+			}
+		}
 		close(ch)
 		sm.Stop()
 	}()
