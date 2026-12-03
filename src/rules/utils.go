@@ -17,7 +17,7 @@ func ExecuteCommandAndExpectNoResultToBeCorrect(command string) (string, error) 
 	stdout, err := cmd.Output()
 	if err != nil {
 		log.Debug("command fails: ", command)
-		return "", withStderr(err)
+		return "", withOutput(err, stdout, command)
 	}
 
 	log.Debug("Command output: ", string(stdout))
@@ -48,20 +48,62 @@ func GrepPhpFilesAndExpectNoMatch(pattern, path string) (string, error) {
 		if err == nil {
 			err = fmt.Errorf("grep matched but listed no file")
 		}
-		return "", withStderr(err)
+		return "", withOutput(err, stdout, shellCommand(cmd.Args))
 	}
 	return files, fmt.Errorf("found in: %s", strings.ReplaceAll(files, "\n", ", "))
 }
 
-// withStderr adds the stderr captured by exec.Cmd.Output to err, so that a failure says why.
-func withStderr(err error) error {
+// withOutput adds to err the stdout and the stderr (captured by exec.Cmd.Output) of the failed
+// command, so that a failure says why: some tools print their diagnostics on stdout. A truncated
+// output (e.g. eslint's or phpstan's list of violations) ends with the command that shows it all.
+func withOutput(err error, stdout []byte, command string) error {
+	output := string(stdout)
 	var exitErr *exec.ExitError
 	if errors.As(err, &exitErr) {
-		if stderr := strings.TrimSpace(string(exitErr.Stderr)); stderr != "" {
-			return fmt.Errorf("%w: %s", err, stderr)
+		output += "\n" + string(exitErr.Stderr)
+	}
+	if output = strings.TrimSpace(output); output != "" {
+		if len(output) > maxOutput {
+			return fmt.Errorf("%w: %s\n(output truncated, run: %s)", err, lastOutput(output), command)
 		}
+		return fmt.Errorf("%w: %s", err, output)
 	}
 	return err
+}
+
+// maxOutput is the most bytes of a tool's output a failure reports.
+const maxOutput = 500
+
+// lastOutput keeps the end of a long output, where tools print their errors (after banners and
+// progress), so that a failure does not flood the summary.
+func lastOutput(output string) string {
+	if len(output) <= maxOutput {
+		return output
+	}
+	return "..." + strings.ToValidUTF8(output[len(output)-maxOutput:], "")
+}
+
+// shellCommand returns args as a command to paste in a shell, quoting the arguments that need it.
+func shellCommand(args []string) string {
+	quoted := make([]string, len(args))
+	for i, arg := range args {
+		if arg != "" && strings.Trim(arg, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_=+.,/:@%") == "" {
+			quoted[i] = arg
+		} else {
+			quoted[i] = "'" + strings.ReplaceAll(arg, "'", `'\''`) + "'"
+		}
+	}
+	return strings.Join(quoted, " ")
+}
+
+// runCommand runs cmd, its arguments passed as is (no shell), and returns its stdout.
+func runCommand(cmd *exec.Cmd) (string, error) {
+	log.Debug("Running command: ", cmd.String())
+	stdout, err := cmd.Output()
+	if err != nil {
+		return string(stdout), withOutput(err, stdout, shellCommand(cmd.Args))
+	}
+	return string(stdout), nil
 }
 
 func CheckIfDockerIsInstalled() (string, error) {

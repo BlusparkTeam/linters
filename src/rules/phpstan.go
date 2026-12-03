@@ -1,13 +1,16 @@
 package rules
 
-import "github.com/Consoneo/linters/src/config"
+import (
+	"os/exec"
+
+	"github.com/Consoneo/linters/src/config"
+)
 
 type PhpStan struct {
 }
 
-func (o *PhpStan) Execute(config config.Config) (string, error) {
-	command := "docker run --rm -v "+ config.Path +":/app ghcr.io/phpstan/phpstan analyse ."
-	return ExecuteCommandAndExpectNoResultToBeCorrect(command)
+func (o *PhpStan) Execute(c config.Config) (string, error) {
+	return runCommand(exec.Command("docker", "run", "--rm", "--quiet", "-v", c.Path+":/app", "ghcr.io/phpstan/phpstan", "analyse", "."))
 }
 
 func (o *PhpStan) Name() string {

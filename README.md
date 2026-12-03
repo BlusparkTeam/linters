@@ -51,6 +51,8 @@ lints:
 
 `version` is quoted (`8.10` unquoted would read as `8.1`). It is required for `php` by `psr1`, `psr2`, `psr12`, `phpcs`, `symfony` and `no-syntax-error`, as PHP images have no `latest` tag; for `javascript` it defaults to `"22"`.
 
+An unknown language, key or rule, or a `src` folder that does not exist, stops `lint` and `fix` with an error: a typo never silently disables a check.
+
 `eslint` runs the project's own `node_modules/.bin/eslint` in a `node:<version>-alpine` container, so run `yarn install` (or `npm install`) first.
 
 `oxlint` also needs `yarn install` (or `npm install`) first: it runs the project's own `node_modules/.bin/oxlint` in a `node:<version>-slim` container. When that binary cannot load its native binding (`node_modules` installed on macOS or Windows only holds that host's binding), it falls back to `npx` at the exact version installed in `node_modules/oxlint`, never a newer one. `npx` downloads oxlint once per version into the `linters-npm-cache` Docker volume (about 7 s on the first run, then about 1 s); an interrupted download is repaired on the next run. Remove the volume with `docker volume rm linters-npm-cache`.
@@ -108,6 +110,7 @@ Today, the following linters are available:
 | `ast-metrics`     | Runs AstMetrics static analysis           |
 
 `ast-metrics` writes one HTML report per src folder, in `build/astmetrics/<src folder>` with `/` replaced by `_` (`front/app` gives `front_app`, `./` gives `_root`); a src folder outside the current directory goes to `build/astmetrics/_outside/`, with `..` as `up` (`../shared` gives `_outside/up_shared`).
+It downloads ast-metrics v0.44.0 once into the user's cache folder (`~/.cache/linters` on Linux, `~/Library/Caches/linters` on macOS), and checks its sha256 against the one pinned in linters (the release's digest at v0.44.0) before every run: a binary that does not match is downloaded again, never run.
 
 
 ## License

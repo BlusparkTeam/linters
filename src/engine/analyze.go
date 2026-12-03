@@ -121,7 +121,7 @@ func (o *Analyse) executeLint(lintType string) error {
 						spinner := sm.AddSpinner("(" + language + ") " + availableRule.Name())
 
 						if lintType != "lint" && !availableRule.CanFix() {
-							spinner.UpdateMessage("skipped: " + availableRule.Name())
+							spinner.CompleteWithMessage("skipped: " + availableRule.Name())
 							return []LintResult{}
 						}
 
@@ -322,9 +322,9 @@ lints:
       - no-exit
       - psr1
       - psr2
-	commands:
-	  - bash mycustomcommand.sh
-      
+    commands:
+      - bash mycustomcommand.sh
+
   javascript:
     version: "22"
     src:

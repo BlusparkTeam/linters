@@ -1,11 +1,21 @@
 package rules
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
+	"unicode/utf8"
 
 	"github.com/Consoneo/linters/src/config"
 )
@@ -204,32 +214,42 @@ func TestFixReportsStderr(t *testing.T) {
 	}
 }
 
+// fakeAstMetricsRelease serves the given binary as the ast-metrics release, with the given sha256
+// (the binary's own when empty), and uses an empty cache folder. It returns the download counter.
+func fakeAstMetricsRelease(t *testing.T, binary, checksum string) *atomic.Int32 {
+	downloads := &atomic.Int32{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/"+astMetricsAsset() {
+			http.NotFound(w, r)
+			return
+		}
+		downloads.Add(1)
+		time.Sleep(100 * time.Millisecond)
+		io.WriteString(w, binary)
+	}))
+	t.Cleanup(server.Close)
+
+	if checksum == "" {
+		sum := sha256.Sum256([]byte(binary))
+		checksum = hex.EncodeToString(sum[:])
+	}
+	url, checksums := astMetricsURL, astMetricsChecksums
+	astMetricsURL, astMetricsChecksums = server.URL+"/", map[string]string{astMetricsAsset(): checksum}
+	t.Cleanup(func() { astMetricsURL, astMetricsChecksums = url, checksums })
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	return downloads
+}
+
 // Several src folders: ast-metrics is downloaded once and each folder gets its own report.
 func TestAstMetricsSeveralSrcFolders(t *testing.T) {
-	tmp, bin, project := t.TempDir(), t.TempDir(), t.TempDir()
-	t.Setenv("TMPDIR", tmp)
-	calls := filepath.Join(bin, "calls.log")
-	// Fake curl: prints a download script that creates a fake ./ast-metrics logging its arguments
-	curl := `#!/bin/sh
-echo download >> "` + calls + `"
-echo 'sleep 0.2; printf "#!/bin/sh\necho \"\$*\" >> ` + calls + `\n" > ast-metrics'
-`
-	if err := os.WriteFile(filepath.Join(bin, "curl"), []byte(curl), 0755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-
-	wd, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chdir(project); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.Chdir(wd) })
+	calls := filepath.Join(t.TempDir(), "calls.log")
+	downloads := fakeAstMetricsRelease(t, "#!/bin/sh\necho \"$*\" >> \""+calls+"\"\n", "")
+	project := t.TempDir()
+	chdir(t, project)
 
 	var wg sync.WaitGroup
-	for _, src := range []string{"front-a", "front-b"} {
+	for _, src := range []string{"front-a", "front b"} {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -240,19 +260,85 @@ echo 'sleep 0.2; printf "#!/bin/sh\necho \"\$*\" >> ` + calls + `\n" > ast-metri
 	}
 	wg.Wait()
 
+	if downloads.Load() != 1 {
+		t.Errorf("downloaded %d time(s), want 1", downloads.Load())
+	}
 	log, err := os.ReadFile(calls)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"download\n",
 		"--report-html=build/astmetrics/front-a " + project + "/front-a\n",
-		"--report-html=build/astmetrics/front-b " + project + "/front-b\n",
+		"--report-html=build/astmetrics/front b " + project + "/front b\n",
 	} {
 		if strings.Count(string(log), want) != 1 {
 			t.Errorf("want %q once in calls:\n%s", want, log)
 		}
 	}
+}
+
+// A binary whose sha256 is not the release's is neither run nor kept.
+func TestAstMetricsRejectsUnverifiedBinary(t *testing.T) {
+	ran := filepath.Join(t.TempDir(), "ran")
+	downloads := fakeAstMetricsRelease(t, "#!/bin/sh\ntouch \""+ran+"\"\n", strings.Repeat("0", 64))
+
+	for i := 0; i < 2; i++ {
+		_, err := (&AstMetrics{}).Execute(config.Config{Path: t.TempDir()})
+		if err == nil || !strings.Contains(err.Error(), "sha256") {
+			t.Fatalf("err = %v, want a checksum error", err)
+		}
+	}
+	if _, err := os.Stat(ran); err == nil {
+		t.Fatal("the unverified binary ran")
+	}
+	if downloads.Load() != 2 {
+		t.Fatalf("downloaded %d time(s), want 2: a rejected binary must not be cached", downloads.Load())
+	}
+}
+
+// A cached binary that is not the release's any more is downloaded again before it runs.
+func TestAstMetricsReplacesCorruptedCache(t *testing.T) {
+	calls := filepath.Join(t.TempDir(), "calls.log")
+	downloads := fakeAstMetricsRelease(t, "#!/bin/sh\necho ran >> \""+calls+"\"\n", "")
+	c := config.Config{Path: t.TempDir()}
+	if _, err := (&AstMetrics{}).Execute(c); err != nil {
+		t.Fatal(err)
+	}
+	binaryPath, err := downloadAstMetrics()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(binaryPath, []byte("#!/bin/sh\necho corrupted >> \""+calls+"\"\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := (&AstMetrics{}).Execute(c); err != nil {
+		t.Fatal(err)
+	}
+	if log, _ := os.ReadFile(calls); string(log) != "ran\nran\n" || downloads.Load() != 2 {
+		t.Fatalf("calls = %q after %d download(s), want the release binary run twice, downloaded twice", log, downloads.Load())
+	}
+}
+
+func TestAstMetricsReportsDownloadFailure(t *testing.T) {
+	fakeAstMetricsRelease(t, "", "")
+	astMetricsURL += "missing/"
+
+	if _, err := (&AstMetrics{}).Execute(config.Config{Path: t.TempDir()}); err == nil || !strings.Contains(err.Error(), "404") {
+		t.Fatalf("err = %v, want the HTTP 404", err)
+	}
+}
+
+// chdir makes dir the current directory for the test.
+func chdir(t *testing.T, dir string) {
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chdir(wd) })
 }
 
 func TestAstMetricsReport(t *testing.T) {
@@ -272,5 +358,190 @@ func TestAstMetricsReport(t *testing.T) {
 		if got := astMetricsReport(path); got != want {
 			t.Errorf("astMetricsReport(%q) = %q, want %q", path, got, want)
 		}
+	}
+}
+
+// A rule checks with the rule set it fixes with: code that passes lint is left alone by fix.
+func TestFixerRulesCheckAndFixWithTheSameRuleSet(t *testing.T) {
+	calls := filepath.Join(t.TempDir(), "calls.log")
+	fakeDocker(t, `for arg; do case "$arg" in --rules=*) echo "$arg" >> "`+calls+`" ;; esac; done`)
+
+	for _, rule := range []Rule{&Psr1{}, &Psr2{}, &Psr12{}, &PhpCS{}, &Symfony{}} {
+		os.Remove(calls)
+		c := config.Config{Path: t.TempDir(), Version: "8.3"}
+		rule.Execute(c)
+		rule.Fix(c)
+
+		log, err := os.ReadFile(calls)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines := strings.Split(strings.TrimSpace(string(log)), "\n")
+		if len(lines) != 2 || lines[0] != lines[1] {
+			t.Errorf("%s: rule sets = %q, want the same for check and fix", rule.Slug(), lines)
+		}
+	}
+}
+
+// A space in the src path must not split the docker mount.
+func TestDockerRulesMountPathsWithSpaces(t *testing.T) {
+	mounts := filepath.Join(t.TempDir(), "mounts.log")
+	fakeDocker(t, `while [ $# -gt 0 ]; do [ "$1" = -v ] && echo "$2" >> "`+mounts+`"; shift; done`)
+	path := filepath.Join(t.TempDir(), "my project")
+
+	run := map[string]func(config.Config) (string, error){
+		"psr1 fix": (&Psr1{}).Fix, "psr2 fix": (&Psr2{}).Fix, "psr12 fix": (&Psr12{}).Fix,
+		"phpcs": (&PhpCS{}).Execute, "phpcs fix": (&PhpCS{}).Fix,
+		"symfony": (&Symfony{}).Execute, "symfony fix": (&Symfony{}).Fix,
+		"phpstan": (&PhpStan{}).Execute, "eslint": (&EsLint{}).Execute,
+	}
+	for name, execute := range run {
+		os.Remove(mounts)
+		execute(config.Config{Path: path, Version: "8.3"})
+
+		log, _ := os.ReadFile(mounts)
+		if mount := strings.TrimSpace(string(log)); !strings.HasPrefix(mount, path+":/") {
+			t.Errorf("%s: mount = %q, want %s mounted", name, mount, path)
+		}
+	}
+}
+
+// FIXER_VERSION replaces the php-cs-fixer image tag, for lint as for fix.
+func TestFixerVersionOverride(t *testing.T) {
+	calls := filepath.Join(t.TempDir(), "calls.log")
+	fakeDocker(t, `echo "$*" >> "`+calls+`"`)
+	c := config.Config{Path: t.TempDir(), Version: "8.3"}
+
+	for _, run := range []func(config.Config) (string, error){(&PhpCS{}).Execute, (&Psr12{}).Execute, (&Psr12{}).Fix} {
+		os.Remove(calls)
+		t.Setenv("FIXER_VERSION", "")
+		run(c)
+		t.Setenv("FIXER_VERSION", "3.64-php8.3")
+		run(c)
+
+		log, _ := os.ReadFile(calls)
+		if lines := strings.Split(strings.TrimSpace(string(log)), "\n"); len(lines) != 2 ||
+			!strings.Contains(lines[0], "php-cs-fixer:3-php8.3 ") || !strings.Contains(lines[1], "php-cs-fixer:3.64-php8.3 ") {
+			t.Errorf("docker calls = %q, want the default tag then FIXER_VERSION", lines)
+		}
+	}
+}
+
+// Tools that print their diagnostics on stdout: a failure still says why, even when docker first
+// pulls the image (its progress, on stderr, is silenced by --quiet).
+func TestFailuresReportStdout(t *testing.T) {
+	fakeDocker(t, `quiet=; for arg; do [ "$arg" = --quiet ] && quiet=1; done
+[ -n "$quiet" ] || yes "abc123: Pulling fs layer" | head -100 >&2
+echo "Foo.php:3 Undefined variable"; exit 1`)
+	project := t.TempDir()
+	writeFiles(t, project, map[string]string{"node_modules/oxlint/package.json": `{"version":"1.0.0"}`})
+	c := config.Config{Path: project, Version: "8.3"}
+
+	run := map[string]func() (string, error){
+		"custom command":  (&CustomCommand{Command: `echo "Foo.php:3 Undefined variable"; exit 1`}).Execute,
+		"phpstan":         func() (string, error) { return (&PhpStan{}).Execute(c) },
+		"eslint":          func() (string, error) { return (&EsLint{}).Execute(c) },
+		"phpcs fix":       func() (string, error) { return (&PhpCS{}).Fix(c) },
+		"oxlint fix":      func() (string, error) { return (&OxLint{}).Fix(c) },
+		"no-syntax-error": func() (string, error) { return (&NoSyntaxError{}).Execute(c) },
+		"oxlint lint": func() (string, error) {
+			results, err := (&OxLint{}).ExecuteDetailed(c)
+			if len(results) == 1 {
+				err = errors.New(results[0].Message)
+			}
+			return "", err
+		},
+	}
+	for name, execute := range run {
+		if _, err := execute(); err == nil || !strings.Contains(err.Error(), "Foo.php:3 Undefined variable") {
+			t.Errorf("%s: err = %v, want the stdout diagnostic", name, err)
+		}
+	}
+}
+
+// A failure keeps the end of a long output, where tools print their errors, not all of it.
+func TestFailuresTruncateOutput(t *testing.T) {
+	long := `echo first-line; yes é | head -2000; echo "Fatal: the real error"; exit 1`
+	fakeDocker(t, long)
+	project := t.TempDir()
+	writeFiles(t, project, map[string]string{"node_modules/oxlint/package.json": `{"version":"1.0.0"}`})
+	c := config.Config{Path: project, Version: "8.3"}
+
+	run := map[string]func() (string, error){
+		"custom command": (&CustomCommand{Command: long}).Execute,
+		"phpstan":        func() (string, error) { return (&PhpStan{}).Execute(c) },
+		"oxlint fix":     func() (string, error) { return (&OxLint{}).Fix(c) },
+		"oxlint lint": func() (string, error) {
+			results, err := (&OxLint{}).ExecuteDetailed(c)
+			if len(results) == 1 {
+				err = errors.New(results[0].Message)
+			}
+			return "", err
+		},
+	}
+	for name, execute := range run {
+		_, err := execute()
+		output, _, _ := strings.Cut(fmt.Sprint(err), truncatedHint)
+		if err == nil || !strings.HasSuffix(output, "Fatal: the real error") || strings.Contains(output, "first-line") ||
+			len(output) > 600 || !utf8.ValidString(output) {
+			t.Errorf("%s: err = %q (%d bytes), want the end of the output only", name, err, len(output))
+		}
+	}
+}
+
+const truncatedHint = "\n(output truncated, run: "
+
+// eslint and phpstan print their violations on stdout: a truncated list says how to see it all.
+func TestTruncatedFailuresSayHowToSeeAll(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "my project")
+	c := config.Config{Path: path, Version: "8.3"}
+	long := `yes "Foo.php:3 Undefined variable" | head -100; exit 1`
+
+	for _, tc := range []struct {
+		name    string
+		execute func() (string, error)
+		command string
+	}{
+		{"custom command", (&CustomCommand{Command: long}).Execute, long},
+		// pasted in a shell, the path with a space stays one argument
+		{"phpstan", func() (string, error) { return (&PhpStan{}).Execute(c) }, "docker run --rm --quiet -v '" + path + ":/app' ghcr.io/phpstan/phpstan analyse ."},
+		{"eslint", func() (string, error) { return (&EsLint{}).Execute(c) }, "docker run --rm --quiet --workdir=/data -v '" + path + ":/data' node:8.3-alpine node_modules/.bin/eslint /data"},
+	} {
+		fakeDocker(t, long)
+		_, err := tc.execute()
+		if want := truncatedHint + tc.command + ")"; err == nil || !strings.HasSuffix(err.Error(), want) {
+			t.Errorf("%s: err = %v, want it to end with %q", tc.name, err, want)
+		}
+
+		fakeDocker(t, `echo "Foo.php:3 Undefined variable"; exit 1`)
+		short := strings.Replace(long, "head -100", "head -1", 1)
+		if tc.name == "custom command" {
+			_, err = (&CustomCommand{Command: short}).Execute()
+		} else {
+			_, err = tc.execute()
+		}
+		if err == nil || strings.Contains(err.Error(), "truncated") {
+			t.Errorf("%s: err = %v, want the whole output, without hint", tc.name, err)
+		}
+	}
+}
+
+// oxlint prints paths relative to /data, the mounted src folder: results are located in it.
+func TestOxLintKeepsSrcFolder(t *testing.T) {
+	fakeDocker(t, `echo "app/a.js:3:5: no-debugger [Error/eslint(no-debugger)]"; echo "/data/b.js:1:1: no-var [Error/eslint(no-var)]"; exit 1`)
+	project := t.TempDir()
+	writeFiles(t, project, map[string]string{"node_modules/oxlint/package.json": `{"version":"1.0.0"}`})
+
+	results, _ := (&OxLint{}).ExecuteDetailed(config.Config{Path: project, Version: "22"})
+	if len(results) != 2 || results[0].File != filepath.Join(project, "app/a.js") || results[1].File != filepath.Join(project, "b.js") ||
+		results[0].Line != 3 || results[0].Column != 5 {
+		t.Fatalf("results = %+v, want app/a.js:3:5 and b.js in %s", results, project)
+	}
+}
+
+func TestShellCommand(t *testing.T) {
+	got := shellCommand([]string{"docker", "-v", "/a b:/data", "it's", "", "--rules=@PSR12"})
+	if want := `docker -v '/a b:/data' 'it'\''s' '' --rules=@PSR12`; got != want {
+		t.Fatalf("shellCommand = %s, want %s", got, want)
 	}
 }

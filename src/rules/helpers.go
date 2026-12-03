@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -75,15 +76,29 @@ func extractHunksFromDiff(diff string) []diffHunk {
 	return hunks
 }
 
+// fixerImage returns the php-cs-fixer image of the PHP version, or of the FIXER_VERSION tag when set.
+func fixerImage(version string) string {
+	tag := os.Getenv("FIXER_VERSION")
+	if tag == "" {
+		tag = "3-php" + version
+	}
+	return "ghcr.io/php-cs-fixer/php-cs-fixer:" + tag
+}
+
+// runFixer runs `php-cs-fixer <action> --rules=<ruleSet>` (action: check or fix) on c.Path.
+func runFixer(c config.Config, action, ruleSet string) (string, error) {
+	return runCommand(exec.Command("docker", "run", "--rm", "--quiet", "-v", c.Path+":/code", fixerImage(c.Version), action, "--rules="+ruleSet, "."))
+}
+
 // fixerDryRun runs php-cs-fixer in dry-run with the given rule set and returns one result per hunk to fix.
 // Its exit code is a bit mask: 8 means some files need fixing; any other bit (4: files it could not
 // parse, e.g. syntax newer than the PHP version; 1, 16, 32, 64: errors), a docker failure or no
 // parsed violation means some files were not checked, reported as an error with stderr.
 func fixerDryRun(c config.Config, ruleSet, ruleSlug, ruleName string) ([]LintResult, error) {
 	cmd := exec.Command(
-		"docker", "run", "--rm",
+		"docker", "run", "--rm", "--quiet",
 		"-v", c.Path+":/app",
-		"ghcr.io/php-cs-fixer/php-cs-fixer:3-php"+c.Version,
+		fixerImage(c.Version),
 		"fix", "/app",
 		"--rules="+ruleSet,
 		"--dry-run",
@@ -110,9 +125,7 @@ func fixerDryRun(c config.Config, ruleSet, ruleSlug, ruleName string) ([]LintRes
 			rawOutput = strings.TrimSpace(stdout.String())
 		}
 		// keep the end: php-cs-fixer prints its banner first and the files it could not parse last
-		if len(rawOutput) > 500 {
-			rawOutput = "..." + strings.ToValidUTF8(rawOutput[len(rawOutput)-500:], "")
-		}
+		rawOutput = lastOutput(rawOutput)
 		results = append(results, LintResult{
 			Rule:     ruleSlug,
 			File:     c.Path,

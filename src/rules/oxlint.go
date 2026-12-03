@@ -84,7 +84,7 @@ if [ $? -eq 127 ]; then
 fi
 flock -u 9
 npx_oxlint "cd /data && oxlint` + oxlintArgs + `"`
-	cmd := exec.Command("docker", "run", "--rm",
+	cmd := exec.Command("docker", "run", "--rm", "--quiet",
 		"-v", c.Path+":/data", "-v", "linters-npm-cache:/root/.npm",
 		"-e", "OXLINT_VERSION="+version,
 		"node:"+c.Version+"-slim", "sh", "-c", script)
@@ -108,9 +108,10 @@ func (o *OxLint) ExecuteDetailed(c config.Config) ([]LintResult, error) {
 		}
 		lineNum, _ := strconv.Atoi(m[2])
 		column, _ := strconv.Atoi(m[3])
+		// m[1] is relative to /data, the mounted src folder: located in it, so that src folders stay apart
 		results = append(results, LintResult{
 			Rule:     o.Slug(),
-			File:     m[1],
+			File:     filepath.Join(c.Path, strings.TrimPrefix(m[1], "/data/")),
 			Line:     lineNum,
 			Column:   column,
 			Message:  m[4],
@@ -121,13 +122,10 @@ func (o *OxLint) ExecuteDetailed(c config.Config) ([]LintResult, error) {
 	// No parseable diagnostic (missing node_modules, native binding, docker...): show the raw output
 	if len(results) == 0 {
 		raw := strings.TrimSpace(stdout.String() + "\n" + stderr.String())
-		if len(raw) > 500 {
-			raw = raw[:500] + "..."
-		}
 		results = append(results, LintResult{
 			Rule:     o.Slug(),
 			File:     c.Path,
-			Message:  "oxlint: " + raw,
+			Message:  "oxlint: " + lastOutput(raw),
 			Severity: "error",
 		})
 	}
@@ -159,8 +157,9 @@ func (o *OxLint) CanFix() bool {
 func (o *OxLint) Fix(c config.Config) (string, error) {
 	stdout, stderr, err := o.run(c, " --fix")
 	if err != nil {
-		if msg := strings.TrimSpace(stderr.String()); msg != "" {
-			err = fmt.Errorf("%w: %s", err, msg)
+		// the errors left are on stdout
+		if msg := strings.TrimSpace(stdout.String() + "\n" + stderr.String()); msg != "" {
+			err = fmt.Errorf("%w: %s", err, lastOutput(msg))
 		}
 	}
 	return stdout.String(), err

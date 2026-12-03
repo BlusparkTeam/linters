@@ -33,8 +33,7 @@ func (o *Psr2) CanFix() bool {
 	return true
 }
 
-func (o *Psr2) Fix(config config.Config) (string, error) {
-	command := "docker run --rm -v " + config.Path + ":/code ghcr.io/php-cs-fixer/php-cs-fixer:${FIXER_VERSION:-3-php" + config.Version + "} fix --rules=@PSR2 ."
-	return ExecuteCommandAndExpectNoResultToBeCorrect(command)
+func (o *Psr2) Fix(c config.Config) (string, error) {
+	return runFixer(c, "fix", "@PSR2")
 }
 
