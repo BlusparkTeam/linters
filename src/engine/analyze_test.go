@@ -348,13 +348,22 @@ func TestLintAndFixKeepOtherBuildOutputs(t *testing.T) {
 			if _, err := os.Stat("build/coverage.xml"); err != nil {
 				t.Fatalf("build/coverage.xml: %v, want it kept", err)
 			}
-			if _, err := os.Stat("build/linters/stale"); !os.IsNotExist(err) {
-				t.Fatalf("build/linters/stale: %v, want it removed", err)
-			}
-			if info, err := os.Stat("build/linters"); err != nil || !info.IsDir() {
-				t.Fatalf("build/linters: %v, want it recreated", err)
+			// no rule wrote a report: the emptied folder is not recreated
+			if _, err := os.Stat("build/linters"); !os.IsNotExist(err) {
+				t.Fatalf("build/linters: %v, want it removed", err)
 			}
 		})
+	}
+}
+
+// A run whose rules write no report does not create build/.
+func TestLintCreatesNoEmptyReportDir(t *testing.T) {
+	setupProject(t, phpConfig("phpstan"))
+
+	(&Analyse{}).Lint()
+
+	if _, err := os.Stat("build"); !os.IsNotExist(err) {
+		t.Fatalf("build: %v, want no folder", err)
 	}
 }
 

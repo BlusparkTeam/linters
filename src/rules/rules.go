@@ -1,7 +1,8 @@
 package rules
 
-// ReportDir holds the reports the rules write, relative to the current directory. Every lint or fix
-// run empties it, so it must hold nothing else: build/ itself may hold other tools' outputs.
+// ReportDir holds the reports the rules write, relative to the current directory; a rule creates it
+// when it writes one. Every lint or fix run removes it, so it must hold nothing else: build/ itself
+// may hold other tools' outputs.
 const ReportDir = "build/linters"
 
 func Rules() []Rule {
