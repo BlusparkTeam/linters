@@ -322,9 +322,9 @@ lints:
       - no-exit
       - psr1
       - psr2
-	commands:
-	  - bash mycustomcommand.sh
-      
+    commands:
+      - bash mycustomcommand.sh
+
   javascript:
     version: "22"
     src:

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"os"
 	"strings"
 	"testing"
 
@@ -59,4 +60,43 @@ func TestParseLanguagesWithoutPhpVersion(t *testing.T) {
 	if err != nil || len(languages) != 1 {
 		t.Fatalf("languages = %+v, err = %v, want php without error", languages, err)
 	}
+}
+
+// linters init writes a .linters.yaml indented with spaces, that the engine reads as written.
+func TestInitConfigWritesValidYaml(t *testing.T) {
+	dir := t.TempDir()
+	chdir(t, dir)
+
+	(&Analyse{}).InitConfig()
+
+	content, err := os.ReadFile(".linters.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(content), "\t") {
+		t.Fatalf(".linters.yaml contains tabs:\n%s", content)
+	}
+	var linters map[string]interface{}
+	if err := yaml.Unmarshal(content, &linters); err != nil {
+		t.Fatalf(".linters.yaml: %v", err)
+	}
+	languages, err := parseLanguages(linters, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(languages) != 2 || strings.Join(languages[0].commands, ",") != "bash mycustomcommand.sh" {
+		t.Fatalf("languages = %+v, want php with its command, and javascript", languages)
+	}
+}
+
+// chdir makes dir the current directory for the test.
+func chdir(t *testing.T, dir string) {
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chdir(wd) })
 }
