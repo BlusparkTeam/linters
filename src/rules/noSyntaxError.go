@@ -24,7 +24,7 @@ func (o *NoSyntaxError) Execute(config config.Config) (string, error) {
 	// stdout only: stderr also holds docker's image pull progress
 	output, err := cmd.Output()
 	if err != nil {
-		return string(output), withOutput(err, output)
+		return string(output), withOutput(err, output, shellCommand(cmd.Args))
 	}
 
 	var failures []string

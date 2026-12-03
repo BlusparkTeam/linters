@@ -481,9 +481,47 @@ func TestFailuresTruncateOutput(t *testing.T) {
 	}
 	for name, execute := range run {
 		_, err := execute()
-		if err == nil || !strings.HasSuffix(err.Error(), "Fatal: the real error") || strings.Contains(err.Error(), "first-line") ||
-			len(err.Error()) > 600 || !utf8.ValidString(err.Error()) {
-			t.Errorf("%s: err = %q (%d bytes), want the end of the output only", name, err, len(fmt.Sprint(err)))
+		output, _, _ := strings.Cut(fmt.Sprint(err), truncatedHint)
+		if err == nil || !strings.HasSuffix(output, "Fatal: the real error") || strings.Contains(output, "first-line") ||
+			len(output) > 600 || !utf8.ValidString(output) {
+			t.Errorf("%s: err = %q (%d bytes), want the end of the output only", name, err, len(output))
+		}
+	}
+}
+
+const truncatedHint = "\n(output truncated, run: "
+
+// eslint and phpstan print their violations on stdout: a truncated list says how to see it all.
+func TestTruncatedFailuresSayHowToSeeAll(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "my project")
+	c := config.Config{Path: path, Version: "8.3"}
+	long := `yes "Foo.php:3 Undefined variable" | head -100; exit 1`
+
+	for _, tc := range []struct {
+		name    string
+		execute func() (string, error)
+		command string
+	}{
+		{"custom command", (&CustomCommand{Command: long}).Execute, long},
+		// pasted in a shell, the path with a space stays one argument
+		{"phpstan", func() (string, error) { return (&PhpStan{}).Execute(c) }, "docker run --rm --quiet -v '" + path + ":/app' ghcr.io/phpstan/phpstan analyse ."},
+		{"eslint", func() (string, error) { return (&EsLint{}).Execute(c) }, "docker run --rm --quiet --workdir=/data -v '" + path + ":/data' node:8.3-alpine node_modules/.bin/eslint /data"},
+	} {
+		fakeDocker(t, long)
+		_, err := tc.execute()
+		if want := truncatedHint + tc.command + ")"; err == nil || !strings.HasSuffix(err.Error(), want) {
+			t.Errorf("%s: err = %v, want it to end with %q", tc.name, err, want)
+		}
+
+		fakeDocker(t, `echo "Foo.php:3 Undefined variable"; exit 1`)
+		short := strings.Replace(long, "head -100", "head -1", 1)
+		if tc.name == "custom command" {
+			_, err = (&CustomCommand{Command: short}).Execute()
+		} else {
+			_, err = tc.execute()
+		}
+		if err == nil || strings.Contains(err.Error(), "truncated") {
+			t.Errorf("%s: err = %v, want the whole output, without hint", tc.name, err)
 		}
 	}
 }
@@ -498,5 +536,12 @@ func TestOxLintKeepsSrcFolder(t *testing.T) {
 	if len(results) != 2 || results[0].File != filepath.Join(project, "app/a.js") || results[1].File != filepath.Join(project, "b.js") ||
 		results[0].Line != 3 || results[0].Column != 5 {
 		t.Fatalf("results = %+v, want app/a.js:3:5 and b.js in %s", results, project)
+	}
+}
+
+func TestShellCommand(t *testing.T) {
+	got := shellCommand([]string{"docker", "-v", "/a b:/data", "it's", "", "--rules=@PSR12"})
+	if want := `docker -v '/a b:/data' 'it'\''s' '' --rules=@PSR12`; got != want {
+		t.Fatalf("shellCommand = %s, want %s", got, want)
 	}
 }
