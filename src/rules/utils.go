@@ -64,6 +64,16 @@ func withStderr(err error) error {
 	return err
 }
 
+// runCommand runs cmd, its arguments passed as is (no shell), and returns its stdout.
+func runCommand(cmd *exec.Cmd) (string, error) {
+	log.Debug("Running command: ", cmd.String())
+	stdout, err := cmd.Output()
+	if err != nil {
+		return string(stdout), withStderr(err)
+	}
+	return string(stdout), nil
+}
+
 func CheckIfDockerIsInstalled() (string, error) {
 	return ExecuteCommandAndExpectNoResultToBeCorrect("docker --version")
 }

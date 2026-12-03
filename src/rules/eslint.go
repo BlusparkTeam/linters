@@ -1,13 +1,16 @@
 package rules
 
-import "github.com/Consoneo/linters/src/config"
+import (
+	"os/exec"
+
+	"github.com/Consoneo/linters/src/config"
+)
 
 type EsLint struct {
 }
 
-func (o *EsLint) Execute(config config.Config) (string, error) {
-	command := "docker run --rm --workdir=/data -v " + config.Path + ":/data node:" + config.Version + "-alpine node_modules/.bin/eslint /data"
-	return ExecuteCommandAndExpectNoResultToBeCorrect(command)
+func (o *EsLint) Execute(c config.Config) (string, error) {
+	return runCommand(exec.Command("docker", "run", "--rm", "--workdir=/data", "-v", c.Path+":/data", "node:"+c.Version+"-alpine", "node_modules/.bin/eslint", "/data"))
 }
 
 func (o *EsLint) Name() string {

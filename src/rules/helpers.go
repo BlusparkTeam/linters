@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -73,6 +74,20 @@ func extractHunksFromDiff(diff string) []diffHunk {
 		})
 	}
 	return hunks
+}
+
+// fixerImage returns the php-cs-fixer image of the PHP version, or of the FIXER_VERSION tag when set.
+func fixerImage(version string) string {
+	tag := os.Getenv("FIXER_VERSION")
+	if tag == "" {
+		tag = "3-php" + version
+	}
+	return "ghcr.io/php-cs-fixer/php-cs-fixer:" + tag
+}
+
+// runFixer runs `php-cs-fixer <action> --rules=<ruleSet>` (action: check or fix) on c.Path.
+func runFixer(c config.Config, action, ruleSet string) (string, error) {
+	return runCommand(exec.Command("docker", "run", "--rm", "-v", c.Path+":/code", fixerImage(c.Version), action, "--rules="+ruleSet, "."))
 }
 
 // fixerDryRun runs php-cs-fixer in dry-run with the given rule set and returns one result per hunk to fix.

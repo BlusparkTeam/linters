@@ -296,3 +296,43 @@ func TestFixerRulesCheckAndFixWithTheSameRuleSet(t *testing.T) {
 		}
 	}
 }
+
+// A space in the src path must not split the docker mount.
+func TestDockerRulesMountPathsWithSpaces(t *testing.T) {
+	mounts := filepath.Join(t.TempDir(), "mounts.log")
+	fakeDocker(t, `while [ $# -gt 0 ]; do [ "$1" = -v ] && echo "$2" >> "`+mounts+`"; shift; done`)
+	path := filepath.Join(t.TempDir(), "my project")
+
+	run := map[string]func(config.Config) (string, error){
+		"psr1 fix": (&Psr1{}).Fix, "psr2 fix": (&Psr2{}).Fix, "psr12 fix": (&Psr12{}).Fix,
+		"phpcs": (&PhpCS{}).Execute, "phpcs fix": (&PhpCS{}).Fix,
+		"symfony": (&Symfony{}).Execute, "symfony fix": (&Symfony{}).Fix,
+		"phpstan": (&PhpStan{}).Execute, "eslint": (&EsLint{}).Execute,
+	}
+	for name, execute := range run {
+		os.Remove(mounts)
+		execute(config.Config{Path: path, Version: "8.3"})
+
+		log, _ := os.ReadFile(mounts)
+		if mount := strings.TrimSpace(string(log)); !strings.HasPrefix(mount, path+":/") {
+			t.Errorf("%s: mount = %q, want %s mounted", name, mount, path)
+		}
+	}
+}
+
+// FIXER_VERSION replaces the php-cs-fixer image tag.
+func TestFixerVersionOverride(t *testing.T) {
+	calls := filepath.Join(t.TempDir(), "calls.log")
+	fakeDocker(t, `echo "$*" >> "`+calls+`"`)
+	c := config.Config{Path: t.TempDir(), Version: "8.3"}
+
+	(&PhpCS{}).Execute(c)
+	t.Setenv("FIXER_VERSION", "3.64-php8.3")
+	(&PhpCS{}).Execute(c)
+
+	log, _ := os.ReadFile(calls)
+	if lines := strings.Split(strings.TrimSpace(string(log)), "\n"); len(lines) != 2 ||
+		!strings.Contains(lines[0], "php-cs-fixer:3-php8.3 ") || !strings.Contains(lines[1], "php-cs-fixer:3.64-php8.3 ") {
+		t.Fatalf("docker calls = %q, want the default tag then FIXER_VERSION", lines)
+	}
+}
