@@ -23,6 +23,11 @@ var languagePatterns = map[string]string{
 	"html":       "*.html",
 }
 
+// phpVersionRules are the PHP rules whose Docker image is tagged with the PHP version.
+var phpVersionRules = map[string]bool{
+	"psr1": true, "psr2": true, "psr12": true, "phpcs": true, "symfony": true, "no-syntax-error": true,
+}
+
 // parseLanguages validates the decoded .linters.yaml and returns its configured languages, in the
 // order php, javascript, css, html, with src folders made absolute from wd. A malformed value is an
 // error, never a panic.
@@ -68,6 +73,14 @@ func parseLanguages(linters map[string]interface{}, wd string) ([]language, erro
 		lang.version = "latest"
 		switch version := yamlConfig["version"].(type) {
 		case nil:
+			// PHP images have no "latest" tag (php-cs-fixer:3-phplatest does not exist)
+			if name == "php" {
+				for _, rule := range lang.rules {
+					if phpVersionRules[rule] {
+						return nil, fmt.Errorf("lints.php.version: missing, required by %s: set the project PHP version, e.g. \"8.4\"", rule)
+					}
+				}
+			}
 		case string:
 			lang.version = version
 		case int:

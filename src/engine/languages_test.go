@@ -21,10 +21,11 @@ func TestParseLanguagesRejectsMalformedConfig(t *testing.T) {
 		{"lints: 1\n", "lints: missing or not a map"},
 		{"lints:\n  php: 1\n", "lints.php: not a map"},
 		{"lints:\n  php:\n    rules: [psr12]\n", "lints.php.src: missing"},
-		{"lints:\n  php:\n    src: src\n", "lints.php.src: not a list"},
-		{"lints:\n  php:\n    src: [\"\"]\n", "lints.php.src:  is not a non-empty string"},
-		{"lints:\n  php:\n    src: [src]\n    rules: psr12\n", "lints.php.rules: not a list"},
-		{"lints:\n  php:\n    src: [src]\n    commands: [1]\n", "lints.php.commands: 1 is not a non-empty string"},
+		{"lints:\n  php:\n    version: \"8.3\"\n    src: src\n", "lints.php.src: not a list"},
+		{"lints:\n  php:\n    version: \"8.3\"\n    src: [\"\"]\n", "lints.php.src:  is not a non-empty string"},
+		{"lints:\n  php:\n    version: \"8.3\"\n    src: [src]\n    rules: psr12\n", "lints.php.rules: not a list"},
+		{"lints:\n  php:\n    version: \"8.3\"\n    src: [src]\n    commands: [1]\n", "lints.php.commands: 1 is not a non-empty string"},
+		{"lints:\n  php:\n    src: [src]\n    rules: [no-dump, psr12]\n", "lints.php.version: missing, required by psr12"},
 		{"lints:\n  php:\n    src: [src]\n    version: 8.4\n", `lints.php.version: 8.4 is not a string, quote it, e.g. "8.4"`},
 	} {
 		languages, err := parseYaml(t, tc.yaml)
@@ -49,5 +50,13 @@ func TestParseLanguages(t *testing.T) {
 	}
 	if js.name != "javascript" || js.version != "20" || js.rules != nil || js.commands != nil {
 		t.Errorf("javascript = %+v", js)
+	}
+}
+
+// A PHP version is only required by the rules that use it.
+func TestParseLanguagesWithoutPhpVersion(t *testing.T) {
+	languages, err := parseYaml(t, "lints:\n  php:\n    src: [src]\n    rules: [no-dump, no-exit, phpstan, ast-metrics]\n    commands: [make check]\n")
+	if err != nil || len(languages) != 1 {
+		t.Fatalf("languages = %+v, err = %v, want php without error", languages, err)
 	}
 }

@@ -153,7 +153,7 @@ func setupProject(t *testing.T, lintersYaml string) string {
 }
 
 func phpConfig(rule string) string {
-	return "lints:\n  php:\n    src:\n      - src\n    rules:\n      - " + rule + "\n"
+	return "lints:\n  php:\n    version: \"8.3\"\n    src:\n      - src\n    rules:\n      - " + rule + "\n"
 }
 
 func TestFixReportsFailedFix(t *testing.T) {
