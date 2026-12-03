@@ -336,3 +336,24 @@ func TestFixerVersionOverride(t *testing.T) {
 		t.Fatalf("docker calls = %q, want the default tag then FIXER_VERSION", lines)
 	}
 }
+
+// Tools that print their diagnostics on stdout: a failure still says why.
+func TestFailuresReportStdout(t *testing.T) {
+	fakeDocker(t, `echo "Foo.php:3 Undefined variable"; exit 1`)
+	project := t.TempDir()
+	writeFiles(t, project, map[string]string{"node_modules/oxlint/package.json": `{"version":"1.0.0"}`})
+	c := config.Config{Path: project, Version: "8.3"}
+
+	run := map[string]func() (string, error){
+		"custom command": (&CustomCommand{Command: `echo "Foo.php:3 Undefined variable"; exit 1`}).Execute,
+		"phpstan":        func() (string, error) { return (&PhpStan{}).Execute(c) },
+		"eslint":         func() (string, error) { return (&EsLint{}).Execute(c) },
+		"phpcs fix":      func() (string, error) { return (&PhpCS{}).Fix(c) },
+		"oxlint fix":     func() (string, error) { return (&OxLint{}).Fix(c) },
+	}
+	for name, execute := range run {
+		if _, err := execute(); err == nil || !strings.Contains(err.Error(), "Foo.php:3 Undefined variable") {
+			t.Errorf("%s: err = %v, want the stdout diagnostic", name, err)
+		}
+	}
+}

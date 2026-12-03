@@ -17,7 +17,7 @@ func ExecuteCommandAndExpectNoResultToBeCorrect(command string) (string, error) 
 	stdout, err := cmd.Output()
 	if err != nil {
 		log.Debug("command fails: ", command)
-		return "", withStderr(err)
+		return "", withOutput(err, stdout)
 	}
 
 	log.Debug("Command output: ", string(stdout))
@@ -48,18 +48,21 @@ func GrepPhpFilesAndExpectNoMatch(pattern, path string) (string, error) {
 		if err == nil {
 			err = fmt.Errorf("grep matched but listed no file")
 		}
-		return "", withStderr(err)
+		return "", withOutput(err, stdout)
 	}
 	return files, fmt.Errorf("found in: %s", strings.ReplaceAll(files, "\n", ", "))
 }
 
-// withStderr adds the stderr captured by exec.Cmd.Output to err, so that a failure says why.
-func withStderr(err error) error {
+// withOutput adds to err the stdout and the stderr (captured by exec.Cmd.Output) of the failed
+// command, so that a failure says why: some tools print their diagnostics on stdout.
+func withOutput(err error, stdout []byte) error {
+	output := string(stdout)
 	var exitErr *exec.ExitError
 	if errors.As(err, &exitErr) {
-		if stderr := strings.TrimSpace(string(exitErr.Stderr)); stderr != "" {
-			return fmt.Errorf("%w: %s", err, stderr)
-		}
+		output += "\n" + string(exitErr.Stderr)
+	}
+	if output = strings.TrimSpace(output); output != "" {
+		return fmt.Errorf("%w: %s", err, output)
 	}
 	return err
 }
@@ -69,7 +72,7 @@ func runCommand(cmd *exec.Cmd) (string, error) {
 	log.Debug("Running command: ", cmd.String())
 	stdout, err := cmd.Output()
 	if err != nil {
-		return string(stdout), withStderr(err)
+		return string(stdout), withOutput(err, stdout)
 	}
 	return string(stdout), nil
 }

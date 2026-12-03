@@ -159,7 +159,8 @@ func (o *OxLint) CanFix() bool {
 func (o *OxLint) Fix(c config.Config) (string, error) {
 	stdout, stderr, err := o.run(c, " --fix")
 	if err != nil {
-		if msg := strings.TrimSpace(stderr.String()); msg != "" {
+		// the errors left are on stdout
+		if msg := strings.TrimSpace(stdout.String() + "\n" + stderr.String()); msg != "" {
 			err = fmt.Errorf("%w: %s", err, msg)
 		}
 	}
