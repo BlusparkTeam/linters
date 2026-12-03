@@ -85,9 +85,10 @@ func fixerImage(version string) string {
 	return "ghcr.io/php-cs-fixer/php-cs-fixer:" + tag
 }
 
-// runFixer runs `php-cs-fixer <action> --rules=<ruleSet>` (action: check or fix) on c.Path.
+// runFixer runs `php-cs-fixer <action> --rules=<ruleSet>` (action: check or fix) on c.Path, without
+// cache: php-cs-fixer would write it in its working folder /code, the src folder, owned by root.
 func runFixer(c config.Config, action, ruleSet string) (string, error) {
-	return runCommand(exec.Command("docker", "run", "--rm", "--quiet", "-v", c.Path+":/code", fixerImage(c.Version), action, "--rules="+ruleSet, "."))
+	return runCommand(exec.Command("docker", "run", "--rm", "--quiet", "-v", c.Path+":/code", fixerImage(c.Version), action, "--rules="+ruleSet, "--using-cache=no", "."))
 }
 
 // fixerDryRun runs php-cs-fixer in dry-run with the given rule set and returns one result per hunk to fix.

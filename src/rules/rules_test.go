@@ -545,3 +545,24 @@ func TestShellCommand(t *testing.T) {
 		t.Fatalf("shellCommand = %s, want %s", got, want)
 	}
 }
+
+// php-cs-fixer writes its cache in its working folder, the mounted src folder, as root on Linux:
+// lint and fix run without it.
+func TestFixerRulesWriteNoCache(t *testing.T) {
+	calls := filepath.Join(t.TempDir(), "calls.log")
+	fakeDocker(t, `echo "$*" >> "`+calls+`"`)
+	c := config.Config{Path: t.TempDir(), Version: "8.3"}
+
+	for _, rule := range []Rule{&Psr1{}, &Psr2{}, &Psr12{}, &PhpCS{}, &Symfony{}} {
+		os.Remove(calls)
+		rule.Execute(c)
+		rule.Fix(c)
+
+		log, _ := os.ReadFile(calls)
+		for _, call := range strings.Split(strings.TrimSpace(string(log)), "\n") {
+			if !strings.Contains(call, " --using-cache=no") {
+				t.Errorf("%s: docker %s, want --using-cache=no", rule.Slug(), call)
+			}
+		}
+	}
+}
