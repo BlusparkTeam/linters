@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -85,6 +86,7 @@ func TestGrepRulesPatterns(t *testing.T) {
 			"#[Attr] function f() { dd($a); }", "$s = 'http://x'; dump($a);", "$s = \"it's\"; dump($a);",
 			"$s = <<<EOT\ndon't\nEOT;\ndump($a);", "?><p>don't</p><?php dump($a);",
 			"\\Tracy\\Debugger::barDump($a);", "\\Tracy\\Dumper::dump($a);", "Kint::dump($a);", "Debug::dump($a);",
+			"dd ($a);", "dd\n($a);", "dd/* x */($a);", "dd // x\n($a);", "dd # x\n($a);", "dd\r\n($a);",
 			"#[Attr] dump($a);", "#[A([1, 2])] function f() { dump($a); }",
 			"#[A(static function () { dump($a); })] function f() {}",
 			"VarDumper :: dump($a);", "barDump($a);", "$s = <<<ÉOT\ndon't\nÉOT;\ndump($a);",
@@ -123,6 +125,15 @@ func TestGrepRulesPatterns(t *testing.T) {
 				t.Errorf("%s: %q reported: %v", tc.rule.Slug(), line, err)
 			}
 		}
+	}
+}
+
+// no-dump reads only the files with a line where a call may start, not every file holding `dd`.
+func TestNoDumpSkipsFilesWithoutCalls(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{"a.php": "<?php\nf($address);\n"})
+	if _, err := FindPhpCalls(dir, regexp.MustCompile(`f\(`), dumpLines...); err != nil {
+		t.Errorf("a.php read: %v", err)
 	}
 }
 

@@ -34,15 +34,16 @@ func ExecuteCommandAndExpectNoResultToBeCorrect(command string) (string, error) 
 }
 
 // FindPhpCalls lists the PHP files under path (vendor and node_modules excluded) calling a function
-// that call matches, outside comments and strings (see callsIn). grep lists the files holding one of
-// words (case-insensitive), as it follows symbolic links and reports the files it cannot read; only
-// those are read. No call is correct; files with calls are an error listing them, even when grep
-// also failed on some file (exit 2); a failure without any call is returned with grep's stderr only,
-// as the files it listed hold no call.
-func FindPhpCalls(path string, call *regexp.Regexp, words ...string) (string, error) {
-	args := []string{"-lRiF", "--include=*.php", "--exclude-dir=vendor", "--exclude-dir=node_modules"}
-	for _, word := range words {
-		args = append(args, "-e", word)
+// that call matches, outside comments and strings (see callsIn). grep lists the files with a line
+// matching one of patterns (extended regular expressions, case-insensitive), as it follows symbolic
+// links and reports the files it cannot read; only those are read, so a match of call must start on
+// a line that one of patterns matches. No call is correct; files with calls are an error listing
+// them, even when grep also failed on some file (exit 2); a failure without any call is returned
+// with grep's stderr only, as the files it listed hold no call.
+func FindPhpCalls(path string, call *regexp.Regexp, patterns ...string) (string, error) {
+	args := []string{"-lRiE", "--include=*.php", "--exclude-dir=vendor", "--exclude-dir=node_modules"}
+	for _, pattern := range patterns {
+		args = append(args, "-e", pattern)
 	}
 	cmd := exec.Command("grep", append(args, "--", path)...)
 	log.Debug("Running command: ", cmd.String())
