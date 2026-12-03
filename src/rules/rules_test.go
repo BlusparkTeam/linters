@@ -296,6 +296,39 @@ func TestAstMetricsRejectsUnverifiedBinary(t *testing.T) {
 	}
 }
 
+// A cached binary that is not the release's any more is downloaded again before it runs.
+func TestAstMetricsReplacesCorruptedCache(t *testing.T) {
+	calls := filepath.Join(t.TempDir(), "calls.log")
+	downloads := fakeAstMetricsRelease(t, "#!/bin/sh\necho ran >> \""+calls+"\"\n", "")
+	c := config.Config{Path: t.TempDir()}
+	if _, err := (&AstMetrics{}).Execute(c); err != nil {
+		t.Fatal(err)
+	}
+	binaryPath, err := downloadAstMetrics()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(binaryPath, []byte("#!/bin/sh\necho corrupted >> \""+calls+"\"\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := (&AstMetrics{}).Execute(c); err != nil {
+		t.Fatal(err)
+	}
+	if log, _ := os.ReadFile(calls); string(log) != "ran\nran\n" || downloads.Load() != 2 {
+		t.Fatalf("calls = %q after %d download(s), want the release binary run twice, downloaded twice", log, downloads.Load())
+	}
+}
+
+func TestAstMetricsReportsDownloadFailure(t *testing.T) {
+	fakeAstMetricsRelease(t, "", "")
+	astMetricsURL += "missing/"
+
+	if _, err := (&AstMetrics{}).Execute(config.Config{Path: t.TempDir()}); err == nil || !strings.Contains(err.Error(), "404") {
+		t.Fatalf("err = %v, want the HTTP 404", err)
+	}
+}
+
 // chdir makes dir the current directory for the test.
 func chdir(t *testing.T, dir string) {
 	wd, err := os.Getwd()

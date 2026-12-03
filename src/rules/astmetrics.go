@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/Consoneo/linters/src/config"
 	log "github.com/sirupsen/logrus"
@@ -59,8 +60,12 @@ func (o *AstMetrics) Execute(c config.Config) (string, error) {
 	return runCommand(exec.Command(binaryPath, "analyze", "--non-interactive", "--report-html="+astMetricsReport(c.Path), c.Path))
 }
 
-// downloadAstMetrics returns the path of the pinned ast-metrics binary, in the user's cache folder.
-// It is downloaded once, and kept only when its sha256 is the release's: it is then executed.
+// astMetricsClient downloads the binary: a stalled download must not hang a git hook forever.
+var astMetricsClient = &http.Client{Timeout: 10 * time.Minute}
+
+// downloadAstMetrics returns the path of the pinned ast-metrics binary, in the user's cache folder,
+// once its sha256 is the release's. The cached binary is checked on every run, and downloaded
+// again when it does not match (corrupted, or replaced).
 func downloadAstMetrics() (string, error) {
 	astMetricsDownload.Lock()
 	defer astMetricsDownload.Unlock()
@@ -74,9 +79,9 @@ func downloadAstMetrics() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	dir := filepath.Join(cacheDir, "linters")
-	binaryPath := filepath.Join(dir, "ast-metrics-"+astMetricsVersion+filepath.Ext(asset))
-	if _, err := os.Stat(binaryPath); err == nil {
+	dir := filepath.Join(cacheDir, "linters", "ast-metrics", astMetricsVersion)
+	binaryPath := filepath.Join(dir, asset)
+	if fileSha256(binaryPath) == checksum {
 		return binaryPath, nil
 	}
 
@@ -92,7 +97,7 @@ func downloadAstMetrics() (string, error) {
 	defer os.Remove(tmp.Name())
 	defer tmp.Close()
 
-	resp, err := http.Get(astMetricsURL + asset)
+	resp, err := astMetricsClient.Get(astMetricsURL + asset)
 	if err != nil {
 		return "", fmt.Errorf("downloading ast-metrics: %w", err)
 	}
@@ -107,6 +112,9 @@ func downloadAstMetrics() (string, error) {
 	if got := hex.EncodeToString(hash.Sum(nil)); got != checksum {
 		return "", fmt.Errorf("downloading ast-metrics: sha256 %s, want %s", got, checksum)
 	}
+	if err := tmp.Sync(); err != nil {
+		return "", err
+	}
 	if err := tmp.Close(); err != nil {
 		return "", err
 	}
@@ -117,6 +125,20 @@ func downloadAstMetrics() (string, error) {
 		return "", err
 	}
 	return binaryPath, nil
+}
+
+// fileSha256 returns the hex sha256 of a file, or "" when it cannot be read.
+func fileSha256(path string) string {
+	file, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer file.Close()
+	hash := sha256.New()
+	if _, err := io.Copy(hash, file); err != nil {
+		return ""
+	}
+	return hex.EncodeToString(hash.Sum(nil))
 }
 
 // astMetricsReport returns the report folder of a src folder, from its path relative to the current
