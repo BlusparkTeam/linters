@@ -2,8 +2,12 @@ package engine
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
+
+	"github.com/Consoneo/linters/src/rules"
 )
 
 // language is the validated configuration of one language of .linters.yaml.
@@ -28,13 +32,22 @@ var phpVersionRules = map[string]bool{
 	"psr1": true, "psr2": true, "psr12": true, "phpcs": true, "symfony": true, "no-syntax-error": true,
 }
 
+// languageKeys are the keys a language of .linters.yaml may hold.
+var languageKeys = map[string]bool{"version": true, "src": true, "rules": true, "commands": true}
+
 // parseLanguages validates the decoded .linters.yaml and returns its configured languages, in the
 // order php, javascript, css, html, with src folders made absolute from wd. A malformed value is an
-// error, never a panic.
+// error, never a panic. So is an unknown language, key or rule, or a src folder that does not exist:
+// a typo must not silently disable a check.
 func parseLanguages(linters map[string]interface{}, wd string) ([]language, error) {
 	lints, ok := linters["lints"].(map[interface{}]interface{})
 	if !ok {
 		return nil, fmt.Errorf("lints: missing or not a map")
+	}
+	for _, name := range sortedKeys(lints) {
+		if _, ok := languagePatterns[name]; !ok {
+			return nil, fmt.Errorf("lints.%s: unknown language, expected php, javascript, css or html", name)
+		}
 	}
 
 	var languages []language
@@ -46,6 +59,12 @@ func parseLanguages(linters map[string]interface{}, wd string) ([]language, erro
 		yamlConfig, ok := value.(map[interface{}]interface{})
 		if !ok {
 			return nil, fmt.Errorf("lints.%s: not a map", name)
+		}
+
+		for _, key := range sortedKeys(yamlConfig) {
+			if !languageKeys[key] {
+				return nil, fmt.Errorf("lints.%s.%s: unknown key, expected version, src, rules or commands", name, key)
+			}
 		}
 
 		lang := language{name: name, pattern: languagePatterns[name]}
@@ -61,9 +80,17 @@ func parseLanguages(linters map[string]interface{}, wd string) ([]language, erro
 			if !filepath.IsAbs(dir) {
 				lang.src[i] = filepath.Join(wd, dir)
 			}
+			if info, err := os.Stat(lang.src[i]); err != nil || !info.IsDir() {
+				return nil, fmt.Errorf("lints.%s.src: %s is not a folder", name, dir)
+			}
 		}
 		if lang.rules, err = stringList(yamlConfig, "rules"); err != nil {
 			return nil, fmt.Errorf("lints.%s.%w", name, err)
+		}
+		for _, rule := range lang.rules {
+			if !isRule(rule) {
+				return nil, fmt.Errorf("lints.%s.rules: unknown rule %s, see `linters rules`", name, rule)
+			}
 		}
 		if lang.commands, err = stringList(yamlConfig, "commands"); err != nil {
 			return nil, fmt.Errorf("lints.%s.%w", name, err)
@@ -118,4 +145,23 @@ func stringList(yamlConfig map[interface{}]interface{}, key string) ([]string, e
 		list = append(list, s)
 	}
 	return list, nil
+}
+
+// sortedKeys returns the keys of a YAML map as strings, sorted so that errors are reproducible.
+func sortedKeys(m map[interface{}]interface{}) []string {
+	keys := make([]string, 0, len(m))
+	for key := range m {
+		keys = append(keys, fmt.Sprint(key))
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+func isRule(slug string) bool {
+	for _, rule := range rules.Rules() {
+		if rule.Slug() == slug {
+			return true
+		}
+	}
+	return false
 }
