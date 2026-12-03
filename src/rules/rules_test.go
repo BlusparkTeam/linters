@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/Consoneo/linters/src/config"
@@ -199,6 +200,73 @@ func TestFixReportsStderr(t *testing.T) {
 		_, err := rule.Fix(config.Config{Path: project, Version: "8.3"})
 		if err == nil || !strings.Contains(err.Error(), "Cannot write to /code/Foo.php") {
 			t.Errorf("%s: err = %v, want the fixer stderr", rule.Slug(), err)
+		}
+	}
+}
+
+// Several src folders: ast-metrics is downloaded once and each folder gets its own report.
+func TestAstMetricsSeveralSrcFolders(t *testing.T) {
+	tmp, bin, project := t.TempDir(), t.TempDir(), t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	calls := filepath.Join(bin, "calls.log")
+	// Fake curl: prints a download script that creates a fake ./ast-metrics logging its arguments
+	curl := `#!/bin/sh
+echo download >> "` + calls + `"
+echo 'sleep 0.2; printf "#!/bin/sh\necho \"\$*\" >> ` + calls + `\n" > ast-metrics'
+`
+	if err := os.WriteFile(filepath.Join(bin, "curl"), []byte(curl), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(project); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chdir(wd) })
+
+	var wg sync.WaitGroup
+	for _, src := range []string{"front-a", "front-b"} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := (&AstMetrics{}).Execute(config.Config{Path: filepath.Join(project, src)}); err != nil {
+				t.Errorf("%s: %v", src, err)
+			}
+		}()
+	}
+	wg.Wait()
+
+	log, err := os.ReadFile(calls)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"download\n",
+		"--report-html=build/astmetrics/front-a " + project + "/front-a\n",
+		"--report-html=build/astmetrics/front-b " + project + "/front-b\n",
+	} {
+		if strings.Count(string(log), want) != 1 {
+			t.Errorf("want %q once in calls:\n%s", want, log)
+		}
+	}
+}
+
+func TestAstMetricsReport(t *testing.T) {
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]string{
+		wd:                                       "build/astmetrics",
+		filepath.Join(wd, "front", "app"):        "build/astmetrics/front/app",
+		filepath.Join(wd, "..", "shared", "lib"): "build/astmetrics/.._shared_lib",
+	} {
+		if got := astMetricsReport(path); got != want {
+			t.Errorf("astMetricsReport(%q) = %q, want %q", path, got, want)
 		}
 	}
 }
