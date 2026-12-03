@@ -389,3 +389,16 @@ func TestFailuresTruncateOutput(t *testing.T) {
 		}
 	}
 }
+
+// oxlint prints paths relative to /data, the mounted src folder: results are located in it.
+func TestOxLintKeepsSrcFolder(t *testing.T) {
+	fakeDocker(t, `echo "app/a.js:3:5: no-debugger [Error/eslint(no-debugger)]"; echo "/data/b.js:1:1: no-var [Error/eslint(no-var)]"; exit 1`)
+	project := t.TempDir()
+	writeFiles(t, project, map[string]string{"node_modules/oxlint/package.json": `{"version":"1.0.0"}`})
+
+	results, _ := (&OxLint{}).ExecuteDetailed(config.Config{Path: project, Version: "22"})
+	if len(results) != 2 || results[0].File != filepath.Join(project, "app/a.js") || results[1].File != filepath.Join(project, "b.js") ||
+		results[0].Line != 3 || results[0].Column != 5 {
+		t.Fatalf("results = %+v, want app/a.js:3:5 and b.js in %s", results, project)
+	}
+}

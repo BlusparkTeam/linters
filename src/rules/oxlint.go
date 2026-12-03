@@ -110,7 +110,8 @@ func (o *OxLint) ExecuteDetailed(c config.Config) ([]LintResult, error) {
 		column, _ := strconv.Atoi(m[3])
 		results = append(results, LintResult{
 			Rule:     o.Slug(),
-			File:     m[1],
+			// relative to /data, the mounted src folder: located in it, so that src folders stay apart
+			File:     filepath.Join(c.Path, strings.TrimPrefix(m[1], "/data/")),
 			Line:     lineNum,
 			Column:   column,
 			Message:  m[4],
