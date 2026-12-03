@@ -6,7 +6,7 @@ type Symfony struct {
 }
 
 func (o *Symfony) Execute(config config.Config) (string, error) {
-	command := "docker run --rm -v " + config.Path + ":/code ghcr.io/php-cs-fixer/php-cs-fixer:${FIXER_VERSION:-3-php" + config.Version + "} check --rules=@PSR12 ."
+	command := "docker run --rm -v " + config.Path + ":/code ghcr.io/php-cs-fixer/php-cs-fixer:${FIXER_VERSION:-3-php" + config.Version + "} check --rules=@Symfony ."
 	return ExecuteCommandAndExpectNoResultToBeCorrect(command)
 }
 

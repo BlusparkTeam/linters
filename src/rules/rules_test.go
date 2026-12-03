@@ -274,3 +274,25 @@ func TestAstMetricsReport(t *testing.T) {
 		}
 	}
 }
+
+// A rule checks with the rule set it fixes with: code that passes lint is left alone by fix.
+func TestFixerRulesCheckAndFixWithTheSameRuleSet(t *testing.T) {
+	calls := filepath.Join(t.TempDir(), "calls.log")
+	fakeDocker(t, `for arg; do case "$arg" in --rules=*) echo "$arg" >> "`+calls+`" ;; esac; done`)
+
+	for _, rule := range []Rule{&Psr1{}, &Psr2{}, &Psr12{}, &PhpCS{}, &Symfony{}} {
+		os.Remove(calls)
+		c := config.Config{Path: t.TempDir(), Version: "8.3"}
+		rule.Execute(c)
+		rule.Fix(c)
+
+		log, err := os.ReadFile(calls)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines := strings.Split(strings.TrimSpace(string(log)), "\n")
+		if len(lines) != 2 || lines[0] != lines[1] {
+			t.Errorf("%s: rule sets = %q, want the same for check and fix", rule.Slug(), lines)
+		}
+	}
+}
