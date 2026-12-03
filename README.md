@@ -13,6 +13,8 @@ chmod +x linters
 
 Or download the correct binary for your platform in the [release page](https://github.com/BlusparkTeam/linters/releases).
 
+`linters --version` prints the installed version (`dev` for a local build).
+
 
 Some linters use Docker to run, so you need to have Docker installed on your machine.
 
