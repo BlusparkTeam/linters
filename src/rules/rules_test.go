@@ -1,14 +1,21 @@
 package rules
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
-	"unicode/utf8"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
+	"unicode/utf8"
 
 	"github.com/Consoneo/linters/src/config"
 )
@@ -207,32 +214,42 @@ func TestFixReportsStderr(t *testing.T) {
 	}
 }
 
+// fakeAstMetricsRelease serves the given binary as the ast-metrics release, with the given sha256
+// (the binary's own when empty), and uses an empty cache folder. It returns the download counter.
+func fakeAstMetricsRelease(t *testing.T, binary, checksum string) *atomic.Int32 {
+	downloads := &atomic.Int32{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/"+astMetricsAsset() {
+			http.NotFound(w, r)
+			return
+		}
+		downloads.Add(1)
+		time.Sleep(100 * time.Millisecond)
+		io.WriteString(w, binary)
+	}))
+	t.Cleanup(server.Close)
+
+	if checksum == "" {
+		sum := sha256.Sum256([]byte(binary))
+		checksum = hex.EncodeToString(sum[:])
+	}
+	url, checksums := astMetricsURL, astMetricsChecksums
+	astMetricsURL, astMetricsChecksums = server.URL+"/", map[string]string{astMetricsAsset(): checksum}
+	t.Cleanup(func() { astMetricsURL, astMetricsChecksums = url, checksums })
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	return downloads
+}
+
 // Several src folders: ast-metrics is downloaded once and each folder gets its own report.
 func TestAstMetricsSeveralSrcFolders(t *testing.T) {
-	tmp, bin, project := t.TempDir(), t.TempDir(), t.TempDir()
-	t.Setenv("TMPDIR", tmp)
-	calls := filepath.Join(bin, "calls.log")
-	// Fake curl: prints a download script that creates a fake ./ast-metrics logging its arguments
-	curl := `#!/bin/sh
-echo download >> "` + calls + `"
-echo 'sleep 0.2; printf "#!/bin/sh\necho \"\$*\" >> ` + calls + `\n" > ast-metrics'
-`
-	if err := os.WriteFile(filepath.Join(bin, "curl"), []byte(curl), 0755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-
-	wd, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chdir(project); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.Chdir(wd) })
+	calls := filepath.Join(t.TempDir(), "calls.log")
+	downloads := fakeAstMetricsRelease(t, "#!/bin/sh\necho \"$*\" >> \""+calls+"\"\n", "")
+	project := t.TempDir()
+	chdir(t, project)
 
 	var wg sync.WaitGroup
-	for _, src := range []string{"front-a", "front-b"} {
+	for _, src := range []string{"front-a", "front b"} {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -243,19 +260,52 @@ echo 'sleep 0.2; printf "#!/bin/sh\necho \"\$*\" >> ` + calls + `\n" > ast-metri
 	}
 	wg.Wait()
 
+	if downloads.Load() != 1 {
+		t.Errorf("downloaded %d time(s), want 1", downloads.Load())
+	}
 	log, err := os.ReadFile(calls)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"download\n",
 		"--report-html=build/astmetrics/front-a " + project + "/front-a\n",
-		"--report-html=build/astmetrics/front-b " + project + "/front-b\n",
+		"--report-html=build/astmetrics/front b " + project + "/front b\n",
 	} {
 		if strings.Count(string(log), want) != 1 {
 			t.Errorf("want %q once in calls:\n%s", want, log)
 		}
 	}
+}
+
+// A binary whose sha256 is not the release's is neither run nor kept.
+func TestAstMetricsRejectsUnverifiedBinary(t *testing.T) {
+	ran := filepath.Join(t.TempDir(), "ran")
+	downloads := fakeAstMetricsRelease(t, "#!/bin/sh\ntouch \""+ran+"\"\n", strings.Repeat("0", 64))
+
+	for i := 0; i < 2; i++ {
+		_, err := (&AstMetrics{}).Execute(config.Config{Path: t.TempDir()})
+		if err == nil || !strings.Contains(err.Error(), "sha256") {
+			t.Fatalf("err = %v, want a checksum error", err)
+		}
+	}
+	if _, err := os.Stat(ran); err == nil {
+		t.Fatal("the unverified binary ran")
+	}
+	if downloads.Load() != 2 {
+		t.Fatalf("downloaded %d time(s), want 2: a rejected binary must not be cached", downloads.Load())
+	}
+}
+
+// chdir makes dir the current directory for the test.
+func chdir(t *testing.T, dir string) {
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chdir(wd) })
 }
 
 func TestAstMetricsReport(t *testing.T) {

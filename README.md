@@ -110,6 +110,7 @@ Today, the following linters are available:
 | `ast-metrics`     | Runs AstMetrics static analysis           |
 
 `ast-metrics` writes one HTML report per src folder, in `build/astmetrics/<src folder>` with `/` replaced by `_` (`front/app` gives `front_app`, `./` gives `_root`); a src folder outside the current directory goes to `build/astmetrics/_outside/`, with `..` as `up` (`../shared` gives `_outside/up_shared`).
+It downloads ast-metrics v0.44.0 once into the user's cache folder (`~/.cache/linters` on Linux, `~/Library/Caches/linters` on macOS) and runs it only if its sha256 is the release's.
 
 
 ## License
