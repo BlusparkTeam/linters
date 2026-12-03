@@ -173,3 +173,14 @@ func TestFixerDryRun(t *testing.T) {
 		}
 	}
 }
+
+func TestFixerDryRunKeepsSrcFolder(t *testing.T) {
+	fakeDocker(t, `printf '%s' '`+fixerDiff+`'; exit 8`)
+
+	for _, path := range []string{"/project/front-a", "/project/front-b"} {
+		results, _ := (&Psr12{}).ExecuteDetailed(config.Config{Path: path, Version: "8.3"})
+		if len(results) != 1 || results[0].File != path+"/Foo.php" {
+			t.Errorf("results = %+v, want %s/Foo.php", results, path)
+		}
+	}
+}

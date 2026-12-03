@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"path/filepath"
 	"strings"
 
 	"github.com/Consoneo/linters/src/config"
@@ -100,7 +101,7 @@ func fixerDryRun(c config.Config, ruleSet, ruleSlug, ruleName string) ([]LintRes
 		return []LintResult{}, nil
 	}
 
-	results, jsonErr := parseFixerJsonOutput(stdout.Bytes(), ruleSlug, ruleName)
+	results, jsonErr := parseFixerJsonOutput(stdout.Bytes(), ruleSlug, ruleName, c.Path)
 
 	var exitErr *exec.ExitError
 	if jsonErr != nil || !errors.As(err, &exitErr) || exitErr.ExitCode() != 8 || len(results) == 0 {
@@ -124,8 +125,9 @@ func fixerDryRun(c config.Config, ruleSet, ruleSlug, ruleName string) ([]LintRes
 	return results, fmt.Errorf("%s violations found", ruleName)
 }
 
-// parseFixerJsonOutput parses PHP-CS-Fixer JSON stdout and returns detailed LintResults.
-func parseFixerJsonOutput(stdout []byte, ruleSlug, ruleName string) ([]LintResult, error) {
+// parseFixerJsonOutput parses PHP-CS-Fixer JSON stdout and returns detailed LintResults, located
+// in path (the folder mounted on /app) so that files of several src folders stay apart.
+func parseFixerJsonOutput(stdout []byte, ruleSlug, ruleName, path string) ([]LintResult, error) {
 	results := []LintResult{}
 
 	var fixerOutput fixerJsonOutput
@@ -134,7 +136,7 @@ func parseFixerJsonOutput(stdout []byte, ruleSlug, ruleName string) ([]LintResul
 	}
 
 	for _, file := range fixerOutput.Files {
-		cleanFile := strings.TrimPrefix(file.Name, "/app/")
+		cleanFile := filepath.Join(path, strings.TrimPrefix(file.Name, "/app/"))
 		hunks := extractHunksFromDiff(file.Diff)
 
 		if len(hunks) == 0 {
