@@ -1,6 +1,6 @@
 module github.com/Consoneo/linters
 
-go 1.22.1
+go 1.27
 
 require (
 	github.com/charmbracelet/lipgloss v0.12.1
