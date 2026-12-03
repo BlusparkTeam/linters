@@ -53,6 +53,12 @@ func (o *Analyse) executeLint(lintType string) error {
 		os.Exit(1)
 	}
 
+	languages, err := parseLanguages(linters)
+	if err != nil {
+		fmt.Println("Error in .linters.yaml: ", err)
+		os.Exit(1)
+	}
+
 	// Ensure docker is installed
 	_, err = rules.CheckIfDockerIsInstalled()
 	if err != nil {
@@ -82,58 +88,25 @@ func (o *Analyse) executeLint(lintType string) error {
 	var wg sync.WaitGroup
 	ch := make(chan []LintResult)
 
-	languages := []string{"php", "javascript", "css", "html"}
-
-	for _, language := range languages {
-
-		// check if language is configured
-		if _, ok := linters["lints"].(map[interface{}]interface{})[language]; !ok {
-			continue
-		}
-
-		yamlConfig := linters["lints"].(map[interface{}]interface{})[language]
-		directories := yamlConfig.(map[interface{}]interface{})["src"].([]interface{})
-
-		// if key version exists
-		version := "latest"
-		if _, ok := yamlConfig.(map[interface{}]interface{})["version"]; ok {
-			version = yamlConfig.(map[interface{}]interface{})["version"].(string)
-		}
-
-		pattern := "*"
-		switch language {
-		case "php":
-			pattern = "*.php"
-		case "javascript":
-			pattern = "*.js"
-			if version == "latest" {
-				version = "22"
-			}
-		case "css":
-			pattern = "*.css"
-		case "html":
-			pattern = "*.html"
-		}
+	for _, lang := range languages {
+		language := lang.name
 
 		executionConfig := config.Config{
-			Version: version,
-			Pattern: pattern,
+			Version: lang.version,
+			Pattern: lang.pattern,
 		}
 
-		for _, dir := range directories {
+		for _, dir := range lang.src {
 
 			// if not rules, skip
-			if _, ok := yamlConfig.(map[interface{}]interface{})["rules"]; !ok {
+			if lang.rules == nil {
 				continue
 			}
-
-			// get rules
-			rulesToApply := yamlConfig.(map[interface{}]interface{})["rules"].([]interface{})
 
 			availableRules := rules.Rules()
 			for _, availableRule := range availableRules {
 
-				for _, rule := range rulesToApply {
+				for _, rule := range lang.rules {
 
 					// if not applyable (same slug, pass)
 					if availableRule.Slug() != rule {
@@ -141,19 +114,19 @@ func (o *Analyse) executeLint(lintType string) error {
 					}
 
 					wg.Add(1)
-					go func(rule interface{}) {
+					go func(rule string) {
 						defer wg.Done()
 
 						spinner := sm.AddSpinner("(" + language + ") " + availableRule.Name())
 
 						// own copy: goroutines of several src folders must not share Path
 						executionConfig := executionConfig
-						executionConfig.Path = dir.(string)
+						executionConfig.Path = dir
 
 						// if path is not absolute, make it absolute
-						if dir.(string)[0] != '/' {
+						if dir[0] != '/' {
 							executionConfig.Path, _ = os.Getwd()
-							executionConfig.Path += "/" + dir.(string)
+							executionConfig.Path += "/" + dir
 						}
 
 						if lintType != "lint" && !availableRule.CanFix() {
@@ -175,36 +148,33 @@ func (o *Analyse) executeLint(lintType string) error {
 			}
 
 			// custom commands
-			if _, ok := yamlConfig.(map[interface{}]interface{})["commands"]; ok {
-				commands := yamlConfig.(map[interface{}]interface{})["commands"].([]interface{})
-				for _, command := range commands {
-					wg.Add(1)
-					go func(command interface{}) {
-						defer wg.Done()
+			for _, command := range lang.commands {
+				wg.Add(1)
+				go func(command string) {
+					defer wg.Done()
 
-						spinner := sm.AddSpinner("(" + language + ") " + command.(string))
+					spinner := sm.AddSpinner("(" + language + ") " + command)
 
-						customCommand := rules.CustomCommand{Command: command.(string)}
-						_, err := customCommand.Execute()
-						if err != nil {
-							spinner.Error()
-						} else {
-							spinner.Complete()
-						}
+					customCommand := rules.CustomCommand{Command: command}
+					_, err := customCommand.Execute()
+					if err != nil {
+						spinner.Error()
+					} else {
+						spinner.Complete()
+					}
 
-						var results []LintResult
-						if err != nil {
-							results = append(results, LintResult{
-								Rule:     "custom-command",
-								File:     command.(string),
-								Line:     0,
-								Message:  err.Error(),
-								Severity: "error",
-							})
-						}
-						ch <- results
-					}(command)
-				}
+					var results []LintResult
+					if err != nil {
+						results = append(results, LintResult{
+							Rule:     "custom-command",
+							File:     command,
+							Line:     0,
+							Message:  err.Error(),
+							Severity: "error",
+						})
+					}
+					ch <- results
+				}(command)
 			}
 		}
 	}
