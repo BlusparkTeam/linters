@@ -268,8 +268,8 @@ func TestAstMetricsSeveralSrcFolders(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"--report-html=build/astmetrics/front-a " + project + "/front-a\n",
-		"--report-html=build/astmetrics/front b " + project + "/front b\n",
+		"--report-html=build/linters/astmetrics/front-a " + project + "/front-a\n",
+		"--report-html=build/linters/astmetrics/front b " + project + "/front b\n",
 	} {
 		if strings.Count(string(log), want) != 1 {
 			t.Errorf("want %q once in calls:\n%s", want, log)
@@ -347,13 +347,13 @@ func TestAstMetricsReport(t *testing.T) {
 		t.Fatal(err)
 	}
 	for path, want := range map[string]string{
-		wd:                                       "build/astmetrics/_root",
-		filepath.Join(wd, "front"):               "build/astmetrics/front",
-		filepath.Join(wd, "data"):                "build/astmetrics/data",
-		filepath.Join(wd, "front", "data"):       "build/astmetrics/front_data",
-		filepath.Join(wd, ".."):                  "build/astmetrics/_outside/up",
-		filepath.Join(wd, "..", ".."):            "build/astmetrics/_outside/up_up",
-		filepath.Join(wd, "..", "shared", "lib"): "build/astmetrics/_outside/up_shared_lib",
+		wd:                                       "build/linters/astmetrics/_root",
+		filepath.Join(wd, "front"):               "build/linters/astmetrics/front",
+		filepath.Join(wd, "data"):                "build/linters/astmetrics/data",
+		filepath.Join(wd, "front", "data"):       "build/linters/astmetrics/front_data",
+		filepath.Join(wd, ".."):                  "build/linters/astmetrics/_outside/up",
+		filepath.Join(wd, "..", ".."):            "build/linters/astmetrics/_outside/up_up",
+		filepath.Join(wd, "..", "shared", "lib"): "build/linters/astmetrics/_outside/up_shared_lib",
 	} {
 		if got := astMetricsReport(path); got != want {
 			t.Errorf("astMetricsReport(%q) = %q, want %q", path, got, want)

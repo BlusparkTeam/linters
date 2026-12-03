@@ -142,33 +142,33 @@ func fileSha256(path string) string {
 }
 
 // astMetricsReport returns the report folder of a src folder, from its path relative to the current
-// directory with "/" replaced by "_": build/astmetrics/<path> for a src inside it (front/app gives
-// front_app, "." gives _root), build/astmetrics/_outside/<path with ".." as "up"> for one outside it
+// directory with "/" replaced by "_": build/linters/astmetrics/<path> for a src inside it (front/app gives
+// front_app, "." gives _root), build/linters/astmetrics/_outside/<path with ".." as "up"> for one outside it
 // (../shared/lib gives _outside/up_shared_lib). Reports are never nested: ast-metrics writes
 // subfolders (data...) in each report.
 func astMetricsReport(path string) string {
 	wd, err := os.Getwd()
 	if err != nil {
-		return filepath.Join("build", "astmetrics", filepath.Base(path))
+		return filepath.Join(ReportDir, "astmetrics", filepath.Base(path))
 	}
 	rel, err := filepath.Rel(wd, path)
 	if err != nil {
-		return filepath.Join("build", "astmetrics", filepath.Base(path))
+		return filepath.Join(ReportDir, "astmetrics", filepath.Base(path))
 	}
 	segments := strings.Split(filepath.ToSlash(rel), "/")
 	switch {
 	case rel == ".":
 		segments = []string{"_root"}
 	case !filepath.IsLocal(rel):
-		// ".." would take the report out of build/astmetrics
+		// ".." would take the report out of build/linters/astmetrics
 		for i, segment := range segments {
 			if segment == ".." {
 				segments[i] = "up"
 			}
 		}
-		return filepath.Join("build", "astmetrics", "_outside", strings.Join(segments, "_"))
+		return filepath.Join(ReportDir, "astmetrics", "_outside", strings.Join(segments, "_"))
 	}
-	return filepath.Join("build", "astmetrics", strings.Join(segments, "_"))
+	return filepath.Join(ReportDir, "astmetrics", strings.Join(segments, "_"))
 }
 
 func (o *AstMetrics) Name() string {

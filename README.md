@@ -109,7 +109,7 @@ Today, the following linters are available:
 | `oxlint`          | Run oxlint (errors only)                  |
 | `ast-metrics`     | Runs AstMetrics static analysis           |
 
-`ast-metrics` writes one HTML report per src folder, in `build/astmetrics/<src folder>` with `/` replaced by `_` (`front/app` gives `front_app`, `./` gives `_root`); a src folder outside the current directory goes to `build/astmetrics/_outside/`, with `..` as `up` (`../shared` gives `_outside/up_shared`).
+`ast-metrics` writes one HTML report per src folder, in `build/linters/astmetrics/<src folder>` with `/` replaced by `_` (`front/app` gives `front_app`, `./` gives `_root`); a src folder outside the current directory goes to `build/linters/astmetrics/_outside/`, with `..` as `up` (`../shared` gives `_outside/up_shared`).
 It downloads ast-metrics v0.44.0 once into the user's cache folder (`~/.cache/linters` on Linux, `~/Library/Caches/linters` on macOS), and checks its sha256 against the one pinned in linters (the release's digest at v0.44.0) before every run: a binary that does not match is downloaded again, never run.
 
 
