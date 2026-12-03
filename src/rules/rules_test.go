@@ -71,6 +71,90 @@ func TestGrepRulesReportMatches(t *testing.T) {
 	}
 }
 
+// no-dump and no-exit report calls of the PHP functions only, not methods, declarations or comments.
+func TestGrepRulesPatterns(t *testing.T) {
+	for _, tc := range []struct {
+		rule    Rule
+		matches []string
+		ignores []string
+	}{
+		{&NoDump{}, []string{
+			"dump($a);", "var_dump($a);", "dd($a);", "DD($a);", "Var_Dump ($a);", "\\dump($a);", "if ($x) { dump($a); }",
+			"xdebug_var_dump($a);", "debug_zval_dump($a);", "bdump($a);", "VarDumper::dump($a);", "\\Tracy\\Debugger::dump($a);",
+			"/** @var Foo $x */ $x = dd($y);", "/* debug */ dump($a);", "/*\n*/ dump($a);", "$x = 2\n    * dump($b);",
+			"#[Attr] function f() { dd($a); }", "$s = 'http://x'; dump($a);", "$s = \"it's\"; dump($a);",
+			"$s = <<<EOT\ndon't\nEOT;\ndump($a);", "?><p>don't</p><?php dump($a);",
+		}, []string{
+			"Yaml::dump($a);", "$dumper->dump($a);", "$dumper?->dump($a);", "$this-> dump($a);", "$dump($a);",
+			"public function dump($a) {}", "function &dd() {}", "my_dump($a);", "Foo\\dump($a);", "$add($a);",
+			"// dump($a);", "# dd($a);", "/* var_dump($a); */", "/*\n  dump($a);\n*/",
+			"new Dump($a);", "$résuméDump($a);", "echo \"dump($a)\";", "$s = <<<'EOT'\ndump($a);\nEOT;", "?><p>dump($a);</p>",
+		}},
+		{&NoExit{}, []string{
+			"exit;", "exit(1);", "exit (0);", "die;", "die('x');", "Die();", "$ok or die;", "if ($x) { exit; }",
+			"exit ?>", "if (!$ok) die ?>", "#[Attr] function f() { exit; }", "/*\n*/ exit;",
+		}, []string{
+			"$this->exit();", "Foo::die();", "public function exit() {}", "$exit = 1;", "return self::EXIT;",
+			"$this->addOption('exit');", "echo 'exit';", "// exit;", "# die();", "/* exit; */",
+			"enum A { case Die; }", "echo 'exit;';", "$s = <<<EOT\nexit;\nEOT;",
+		}},
+	} {
+		for _, line := range tc.matches {
+			dir := t.TempDir()
+			writeFiles(t, dir, map[string]string{"a.php": "<?php\n" + line + "\n"})
+			if _, err := tc.rule.Execute(config.Config{Path: dir}); err == nil {
+				t.Errorf("%s: %q not reported", tc.rule.Slug(), line)
+			}
+		}
+		for _, line := range tc.ignores {
+			dir := t.TempDir()
+			writeFiles(t, dir, map[string]string{"a.php": "<?php\n" + line + "\n"})
+			if _, err := tc.rule.Execute(config.Config{Path: dir}); err != nil {
+				t.Errorf("%s: %q reported: %v", tc.rule.Slug(), line, err)
+			}
+		}
+	}
+}
+
+// A long line of method calls is scanned in linear time.
+func TestGrepRulesScanLongLines(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{"a.php": "<?php " + strings.Repeat("$d->dump($x); ", 20000) + "\n"})
+	start := time.Now()
+	if _, err := (&NoDump{}).Execute(config.Config{Path: dir}); err != nil {
+		t.Fatal(err)
+	}
+	if elapsed := time.Since(start); elapsed > 10*time.Second {
+		t.Errorf("scan took %s", elapsed)
+	}
+}
+
+// Symbolic links are followed, as grep -R does: a src folder linked or holding linked folders.
+func TestGrepRulesFollowSymlinks(t *testing.T) {
+	real := t.TempDir()
+	writeFiles(t, real, map[string]string{"a.php": "<?php dump($a);\n"})
+	root := t.TempDir()
+	if err := os.Symlink(real, filepath.Join(root, "linked")); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{filepath.Join(root, "linked"), root} {
+		if _, err := (&NoDump{}).Execute(config.Config{Path: path}); err == nil || !strings.Contains(err.Error(), "a.php") {
+			t.Errorf("%s: err = %v, want a.php reported", path, err)
+		}
+	}
+}
+
+// Only .php files are searched.
+func TestGrepRulesSkipOtherFiles(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{"a.txt": "<?php dump($a);\n", "b.php.dist": "<?php exit;\n"})
+	for _, rule := range []Rule{&NoDump{}, &NoExit{}} {
+		if _, err := rule.Execute(config.Config{Path: dir}); err != nil {
+			t.Errorf("%s: %v", rule.Slug(), err)
+		}
+	}
+}
+
 // grep exits 2 when it cannot read a file: the files it found are still reported.
 func TestGrepRulesReportMatchesDespiteUnreadableFiles(t *testing.T) {
 	dir := t.TempDir()
