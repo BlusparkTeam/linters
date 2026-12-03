@@ -6,8 +6,7 @@ type NoDump struct {
 }
 
 func (o *NoDump) Execute(config config.Config) (string, error) {
-	command := "grep -lRic --include=*.php 'dump(' " + config.Path + " ||true"
-	return ExecuteCommandAndExpectNoResultToBeCorrect(command)
+	return GrepPhpFilesAndExpectNoMatch("dump(", config.Path)
 }
 
 func (o *NoDump) Name() string {
