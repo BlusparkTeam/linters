@@ -12,7 +12,7 @@ func parseYaml(t *testing.T, content string) ([]language, error) {
 	if err := yaml.Unmarshal([]byte(content), &linters); err != nil {
 		t.Fatal(err)
 	}
-	return parseLanguages(linters)
+	return parseLanguages(linters, "/project")
 }
 
 func TestParseLanguagesRejectsMalformedConfig(t *testing.T) {
@@ -35,7 +35,7 @@ func TestParseLanguagesRejectsMalformedConfig(t *testing.T) {
 }
 
 func TestParseLanguages(t *testing.T) {
-	languages, err := parseYaml(t, "lints:\n  javascript:\n    version: 20\n    src: [front]\n  php:\n    version: \"8.3\"\n    src: [src, lib]\n    rules: [psr12]\n    commands: [make check]\n")
+	languages, err := parseYaml(t, "lints:\n  javascript:\n    version: 20\n    src: [front]\n  php:\n    version: \"8.3\"\n    src: [./src/, /abs/lib]\n    rules: [psr12]\n    commands: [make check]\n")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +43,7 @@ func TestParseLanguages(t *testing.T) {
 		t.Fatalf("languages = %+v, want php and javascript", languages)
 	}
 	php, js := languages[0], languages[1]
-	if php.name != "php" || php.version != "8.3" || php.pattern != "*.php" || strings.Join(php.src, ",") != "src,lib" ||
+	if php.name != "php" || php.version != "8.3" || php.pattern != "*.php" || strings.Join(php.src, ",") != "/project/src,/abs/lib" ||
 		strings.Join(php.rules, ",") != "psr12" || strings.Join(php.commands, ",") != "make check" {
 		t.Errorf("php = %+v", php)
 	}

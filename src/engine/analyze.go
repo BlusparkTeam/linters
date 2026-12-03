@@ -53,7 +53,13 @@ func (o *Analyse) executeLint(lintType string) error {
 		os.Exit(1)
 	}
 
-	languages, err := parseLanguages(linters)
+	wd, err := os.Getwd()
+	if err != nil {
+		fmt.Println("Error reading the current directory: ", err)
+		os.Exit(1)
+	}
+
+	languages, err := parseLanguages(linters, wd)
 	if err != nil {
 		fmt.Println("Error in .linters.yaml: ", err)
 		os.Exit(1)
@@ -122,12 +128,6 @@ func (o *Analyse) executeLint(lintType string) error {
 						// own copy: goroutines of several src folders must not share Path
 						executionConfig := executionConfig
 						executionConfig.Path = dir
-
-						// if path is not absolute, make it absolute
-						if dir[0] != '/' {
-							executionConfig.Path, _ = os.Getwd()
-							executionConfig.Path += "/" + dir
-						}
 
 						if lintType != "lint" && !availableRule.CanFix() {
 							spinner.UpdateMessage("skipped: " + availableRule.Name())

@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"path/filepath"
 	"strconv"
 )
 
@@ -23,8 +24,9 @@ var languagePatterns = map[string]string{
 }
 
 // parseLanguages validates the decoded .linters.yaml and returns its configured languages, in the
-// order php, javascript, css, html. A malformed value is an error, never a panic.
-func parseLanguages(linters map[string]interface{}) ([]language, error) {
+// order php, javascript, css, html, with src folders made absolute from wd. A malformed value is an
+// error, never a panic.
+func parseLanguages(linters map[string]interface{}, wd string) ([]language, error) {
 	lints, ok := linters["lints"].(map[interface{}]interface{})
 	if !ok {
 		return nil, fmt.Errorf("lints: missing or not a map")
@@ -49,6 +51,11 @@ func parseLanguages(linters map[string]interface{}) ([]language, error) {
 		}
 		if lang.src, err = stringList(yamlConfig, "src"); err != nil {
 			return nil, fmt.Errorf("lints.%s.%w", name, err)
+		}
+		for i, dir := range lang.src {
+			if !filepath.IsAbs(dir) {
+				lang.src[i] = filepath.Join(wd, dir)
+			}
 		}
 		if lang.rules, err = stringList(yamlConfig, "rules"); err != nil {
 			return nil, fmt.Errorf("lints.%s.%w", name, err)

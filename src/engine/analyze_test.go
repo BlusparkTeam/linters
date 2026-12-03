@@ -67,7 +67,7 @@ echo "$mount $rules" >> "` + mounts + `"
 	}
 	for _, folder := range folders {
 		for _, rules := range []string{"@PSR12", "@PSR1", "@PSR2"} {
-			want := dir + "/./" + folder + " --rules=" + rules
+			want := filepath.Join(dir, folder) + " --rules=" + rules
 			if got[want] != 1 {
 				t.Errorf("%s linted %d time(s) with %s, want 1; mounts:\n%s", folder, got[want], rules, log)
 			}
