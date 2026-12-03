@@ -121,7 +121,7 @@ func (o *Analyse) executeLint(lintType string) error {
 						spinner := sm.AddSpinner("(" + language + ") " + availableRule.Name())
 
 						if lintType != "lint" && !availableRule.CanFix() {
-							spinner.UpdateMessage("skipped: " + availableRule.Name())
+							spinner.CompleteWithMessage("skipped: " + availableRule.Name())
 							return []LintResult{}
 						}
 

@@ -313,3 +313,19 @@ func TestSummaryLabels(t *testing.T) {
 		}
 	}
 }
+
+// In fix mode, the spinner of a rule without fix ends as skipped instead of spinning until Stop.
+func TestFixCompletesSkippedSpinners(t *testing.T) {
+	sm := ysmrr.NewSpinnerManager(ysmrr.WithWriter(io.Discard))
+	original := newSpinnerManager
+	newSpinnerManager = func() ysmrr.SpinnerManager { return sm }
+	t.Cleanup(func() { newSpinnerManager = original })
+	setupProject(t, phpConfig("phpstan"))
+
+	(&Analyse{}).Fix()
+
+	spinners := sm.GetSpinners()
+	if len(spinners) != 1 || !spinners[0].IsComplete() || !strings.HasPrefix(spinners[0].GetMessage(), "skipped") {
+		t.Fatalf("spinners = %+v, want one complete skipped spinner", spinners)
+	}
+}
