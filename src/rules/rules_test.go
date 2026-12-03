@@ -373,20 +373,24 @@ func TestDockerRulesMountPathsWithSpaces(t *testing.T) {
 	}
 }
 
-// FIXER_VERSION replaces the php-cs-fixer image tag.
+// FIXER_VERSION replaces the php-cs-fixer image tag, for lint as for fix.
 func TestFixerVersionOverride(t *testing.T) {
 	calls := filepath.Join(t.TempDir(), "calls.log")
 	fakeDocker(t, `echo "$*" >> "`+calls+`"`)
 	c := config.Config{Path: t.TempDir(), Version: "8.3"}
 
-	(&PhpCS{}).Execute(c)
-	t.Setenv("FIXER_VERSION", "3.64-php8.3")
-	(&PhpCS{}).Execute(c)
+	for _, run := range []func(config.Config) (string, error){(&PhpCS{}).Execute, (&Psr12{}).Execute, (&Psr12{}).Fix} {
+		os.Remove(calls)
+		t.Setenv("FIXER_VERSION", "")
+		run(c)
+		t.Setenv("FIXER_VERSION", "3.64-php8.3")
+		run(c)
 
-	log, _ := os.ReadFile(calls)
-	if lines := strings.Split(strings.TrimSpace(string(log)), "\n"); len(lines) != 2 ||
-		!strings.Contains(lines[0], "php-cs-fixer:3-php8.3 ") || !strings.Contains(lines[1], "php-cs-fixer:3.64-php8.3 ") {
-		t.Fatalf("docker calls = %q, want the default tag then FIXER_VERSION", lines)
+		log, _ := os.ReadFile(calls)
+		if lines := strings.Split(strings.TrimSpace(string(log)), "\n"); len(lines) != 2 ||
+			!strings.Contains(lines[0], "php-cs-fixer:3-php8.3 ") || !strings.Contains(lines[1], "php-cs-fixer:3.64-php8.3 ") {
+			t.Errorf("docker calls = %q, want the default tag then FIXER_VERSION", lines)
+		}
 	}
 }
 

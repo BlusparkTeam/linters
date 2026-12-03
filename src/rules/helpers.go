@@ -98,7 +98,7 @@ func fixerDryRun(c config.Config, ruleSet, ruleSlug, ruleName string) ([]LintRes
 	cmd := exec.Command(
 		"docker", "run", "--rm", "--quiet",
 		"-v", c.Path+":/app",
-		"ghcr.io/php-cs-fixer/php-cs-fixer:3-php"+c.Version,
+		fixerImage(c.Version),
 		"fix", "/app",
 		"--rules="+ruleSet,
 		"--dry-run",
