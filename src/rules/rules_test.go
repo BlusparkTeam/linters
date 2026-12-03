@@ -261,9 +261,13 @@ func TestAstMetricsReport(t *testing.T) {
 		t.Fatal(err)
 	}
 	for path, want := range map[string]string{
-		wd:                                       "build/astmetrics",
-		filepath.Join(wd, "front", "app"):        "build/astmetrics/front/app",
-		filepath.Join(wd, "..", "shared", "lib"): "build/astmetrics/.._shared_lib",
+		wd:                                       "build/astmetrics/_root",
+		filepath.Join(wd, "front"):               "build/astmetrics/front",
+		filepath.Join(wd, "data"):                "build/astmetrics/data",
+		filepath.Join(wd, "front", "data"):       "build/astmetrics/front_data",
+		filepath.Join(wd, ".."):                  "build/astmetrics/_outside/up",
+		filepath.Join(wd, "..", ".."):            "build/astmetrics/_outside/up_up",
+		filepath.Join(wd, "..", "shared", "lib"): "build/astmetrics/_outside/up_shared_lib",
 	} {
 		if got := astMetricsReport(path); got != want {
 			t.Errorf("astMetricsReport(%q) = %q, want %q", path, got, want)

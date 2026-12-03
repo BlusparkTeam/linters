@@ -107,7 +107,7 @@ Today, the following linters are available:
 | `oxlint`          | Run oxlint (errors only)                  |
 | `ast-metrics`     | Runs AstMetrics static analysis           |
 
-`ast-metrics` writes one HTML report per src folder, in `build/astmetrics/<src folder>` (`build/astmetrics` for `./`).
+`ast-metrics` writes one HTML report per src folder, in `build/astmetrics/<src folder>` with `/` replaced by `_` (`front/app` gives `front_app`, `./` gives `_root`); a src folder outside the current directory goes to `build/astmetrics/_outside/`, with `..` as `up` (`../shared` gives `_outside/up_shared`).
 
 
 ## License
