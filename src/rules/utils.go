@@ -33,14 +33,15 @@ func ExecuteCommandAndExpectNoResultToBeCorrect(command string) (string, error) 
 	return string(command), nil
 }
 
-// FindPhpCalls lists the PHP files under path (vendor and node_modules excluded) calling a function
-// that call matches, outside comments and strings (see callsIn). grep lists the files with a line
-// matching one of patterns (extended regular expressions, case-insensitive), as it follows symbolic
-// links and reports the files it cannot read; only those are read, so a match of call must start on
-// a line that one of patterns matches. No call is correct; files with calls are an error listing
-// them, even when grep also failed on some file (exit 2); a failure without any call is returned
-// with grep's stderr only, as the files it listed hold no call.
-func FindPhpCalls(path string, call *regexp.Regexp, patterns ...string) (string, error) {
+// FindPhpCalls returns a result per call, with its file and line, of a function that call matches
+// in the PHP files under path (vendor and node_modules excluded), outside comments and strings (see
+// callsIn), as rule slug. grep lists the files with a line matching one of patterns (extended
+// regular expressions, case-insensitive), as it follows symbolic links and reports the files it
+// cannot read; only those are read, so a match of call must start on a line that one of patterns
+// matches. No call is correct; calls are an error listing them, even when grep also failed on some
+// file (exit 2); a failure without any call is returned with grep's stderr only, as the files it
+// listed hold no call, as a single result on path.
+func FindPhpCalls(path, slug string, call *regexp.Regexp, patterns ...string) ([]LintResult, error) {
 	args := []string{"-lRiE", "--include=*.php", "--exclude-dir=vendor", "--exclude-dir=node_modules"}
 	for _, pattern := range patterns {
 		args = append(args, "-e", pattern)
@@ -51,9 +52,10 @@ func FindPhpCalls(path string, call *regexp.Regexp, patterns ...string) (string,
 
 	var exitErr *exec.ExitError
 	if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
-		return "", nil
+		return nil, nil
 	}
-	var files []string
+	var results []LintResult
+	var locations []string
 	var readErr error
 	for _, file := range strings.Split(strings.TrimSpace(string(stdout)), "\n") {
 		if file == "" {
@@ -62,17 +64,35 @@ func FindPhpCalls(path string, call *regexp.Regexp, patterns ...string) (string,
 		content, fileErr := os.ReadFile(file)
 		if fileErr != nil {
 			readErr = errors.Join(readErr, fileErr)
-		} else if callsIn(call, string(content)) {
-			files = append(files, file)
+			continue
+		}
+		for _, found := range callsIn(call, string(content)) {
+			results = append(results, LintResult{Rule: slug, File: file, Line: found.line, Message: found.name + " call", Severity: "error"})
+			locations = append(locations, fmt.Sprintf("%s:%d", file, found.line))
 		}
 	}
-	if len(files) > 0 {
-		return strings.Join(files, "\n"), fmt.Errorf("found in: %s", strings.Join(files, ", "))
+	if len(results) > 0 {
+		return results, fmt.Errorf("found in: %s", strings.Join(locations, ", "))
 	}
 	if err != nil {
-		return "", withOutput(err, nil, shellCommand(cmd.Args))
+		readErr = withOutput(err, nil, shellCommand(cmd.Args))
 	}
-	return "", readErr
+	if readErr != nil {
+		return []LintResult{{Rule: slug, File: path, Message: readErr.Error(), Severity: "error"}}, readErr
+	}
+	return nil, nil
+}
+
+// callsOutput returns the locations of the calls FindPhpCalls found, one per line, for Execute.
+func callsOutput(results []LintResult, err error) (string, error) {
+	if err != nil && len(results) > 0 && results[0].Line > 0 {
+		locations := make([]string, len(results))
+		for i, result := range results {
+			locations[i] = fmt.Sprintf("%s:%d", result.File, result.Line)
+		}
+		return strings.Join(locations, "\n"), err
+	}
+	return "", err
 }
 
 // withOutput adds to err the stdout and the stderr (captured by exec.Cmd.Output) of the failed

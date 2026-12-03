@@ -66,7 +66,7 @@ func TestGrepRulesReportMatches(t *testing.T) {
 
 		writeFiles(t, dir, map[string]string{"bad.php": tc.content})
 		_, err := tc.rule.Execute(c)
-		if err == nil || err.Error() != "found in: "+filepath.Join(dir, "bad.php") {
+		if err == nil || err.Error() != "found in: "+filepath.Join(dir, "bad.php")+":1" {
 			t.Fatalf("%s: err = %v, want an error naming bad.php only", tc.rule.Slug(), err)
 		}
 	}
@@ -128,11 +128,36 @@ func TestGrepRulesPatterns(t *testing.T) {
 	}
 }
 
+// no-dump and no-exit report each call with its file and line.
+func TestGrepRulesReportLines(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{"a.php": "<?php\n// dump($a);\n$s = <<<EOT\nexit;\nEOT;\ndump($a); dd($b);\n\n  exit;\n"})
+	a := filepath.Join(dir, "a.php")
+	for _, tc := range []struct {
+		rule DetailedRule
+		want []LintResult
+	}{
+		{&NoDump{}, []LintResult{
+			{Rule: "no-dump", File: a, Line: 6, Message: "dump call", Severity: "error"},
+			{Rule: "no-dump", File: a, Line: 6, Message: "dd call", Severity: "error"},
+		}},
+		{&NoExit{}, []LintResult{{Rule: "no-exit", File: a, Line: 8, Message: "exit call", Severity: "error"}}},
+	} {
+		results, err := tc.rule.ExecuteDetailed(config.Config{Path: dir})
+		if err == nil || fmt.Sprint(results) != fmt.Sprint(tc.want) {
+			t.Errorf("%s: results = %v, err = %v, want %v", tc.rule.Slug(), results, err, tc.want)
+		}
+	}
+	if _, err := (&NoDump{}).Execute(config.Config{Path: dir}); err == nil || err.Error() != "found in: "+a+":6, "+a+":6" {
+		t.Errorf("no-dump: err = %v, want both lines", err)
+	}
+}
+
 // no-dump reads only the files with a line where a call may start, not every file holding `dd`.
 func TestNoDumpSkipsFilesWithoutCalls(t *testing.T) {
 	dir := t.TempDir()
 	writeFiles(t, dir, map[string]string{"a.php": "<?php\nf($address);\n"})
-	if _, err := FindPhpCalls(dir, regexp.MustCompile(`f\(`), dumpLines...); err != nil {
+	if _, err := FindPhpCalls(dir, "no-dump", regexp.MustCompile(`f\(`), dumpLines...); err != nil {
 		t.Errorf("a.php read: %v", err)
 	}
 }
@@ -222,7 +247,7 @@ func TestGrepRulesReportMatchesDespiteUnreadableFiles(t *testing.T) {
 	}
 
 	_, err := (&NoDump{}).Execute(config.Config{Path: dir})
-	if err == nil || err.Error() != "found in: "+filepath.Join(dir, "bad.php") {
+	if err == nil || err.Error() != "found in: "+filepath.Join(dir, "bad.php")+":1" {
 		t.Fatalf("err = %v, want an error naming bad.php", err)
 	}
 }

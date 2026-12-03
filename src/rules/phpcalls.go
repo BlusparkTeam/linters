@@ -23,12 +23,14 @@ var (
 	heredocStart = regexp.MustCompile(`^<<<[ \t]*(["']?)([A-Za-z_\x{80}-\x{10FFFF}][\w\x{80}-\x{10FFFF}]*)["']?\r?\n`)
 )
 
-// callsIn tells whether the PHP code of content (see phpCode) holds a match of call that is a
-// function call (see notCall), not the name of a named argument. Only the code just around a match,
-// blanks trimmed (comments are blanked out), is looked at, so that long lines are scanned in linear
-// time.
-func callsIn(call *regexp.Regexp, content string) bool {
+// callsIn returns the calls in the PHP code of content (see phpCode): the matches of call that are
+// function calls (see notCall), not the name of a named argument, with their line. Only the code
+// just around a match, blanks trimmed (comments are blanked out), is looked at, so that long lines
+// are scanned in linear time.
+func callsIn(call *regexp.Regexp, content string) []phpCall {
 	code := phpCode(content)
+	var calls []phpCall
+	line, counted := 1, 0
 	for _, match := range call.FindAllStringIndex(code, -1) {
 		before := strings.TrimRight(code[:match[0]], " \t\r\n")
 		before = before[max(0, len(before)-64):]
@@ -37,10 +39,19 @@ func callsIn(call *regexp.Regexp, content string) bool {
 			continue
 		}
 		if dumperCall.MatchString(before) || !notCall.MatchString(before) {
-			return true
+			line += strings.Count(code[counted:match[0]], "\n")
+			counted = match[0]
+			name := strings.TrimRight(code[match[0]:match[1]], " \t\r\n(")
+			calls = append(calls, phpCall{name: name, line: line})
 		}
 	}
-	return false
+	return calls
+}
+
+// phpCall is a call callsIn found: the function name as written, and its line (from 1).
+type phpCall struct {
+	name string
+	line int
 }
 
 // phpCode returns src with its inline HTML (outside `<?php … ?>`), comments, strings (heredocs

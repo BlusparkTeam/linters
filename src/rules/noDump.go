@@ -18,7 +18,12 @@ type NoDump struct {
 }
 
 func (o *NoDump) Execute(config config.Config) (string, error) {
-	return FindPhpCalls(config.Path, dumpCall, dumpLines...)
+	return callsOutput(o.ExecuteDetailed(config))
+}
+
+// ExecuteDetailed returns a result per call, with its file and line (see FindPhpCalls).
+func (o *NoDump) ExecuteDetailed(c config.Config) ([]LintResult, error) {
+	return FindPhpCalls(c.Path, o.Slug(), dumpCall, dumpLines...)
 }
 
 func (o *NoDump) Name() string {
