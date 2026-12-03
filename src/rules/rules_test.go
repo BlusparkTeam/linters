@@ -184,3 +184,21 @@ func TestFixerDryRunKeepsSrcFolder(t *testing.T) {
 		}
 	}
 }
+
+func TestFixReportsStderr(t *testing.T) {
+	fakeDocker(t, `echo "Cannot write to /code/Foo.php" >&2; exit 1`)
+	project := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(project, "node_modules", "oxlint"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(project, "node_modules", "oxlint", "package.json"), []byte(`{"version":"1.0.0"}`), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, rule := range []Rule{&Psr1{}, &Psr2{}, &Psr12{}, &PhpCS{}, &Symfony{}, &OxLint{}} {
+		_, err := rule.Fix(config.Config{Path: project, Version: "8.3"})
+		if err == nil || !strings.Contains(err.Error(), "Cannot write to /code/Foo.php") {
+			t.Errorf("%s: err = %v, want the fixer stderr", rule.Slug(), err)
+		}
+	}
+}

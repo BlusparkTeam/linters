@@ -157,6 +157,11 @@ func (o *OxLint) CanFix() bool {
 
 // Fix applies oxlint's safe fixes; it fails when errors remain that oxlint cannot fix.
 func (o *OxLint) Fix(c config.Config) (string, error) {
-	stdout, _, err := o.run(c, " --fix")
+	stdout, stderr, err := o.run(c, " --fix")
+	if err != nil {
+		if msg := strings.TrimSpace(stderr.String()); msg != "" {
+			err = fmt.Errorf("%w: %s", err, msg)
+		}
+	}
 	return stdout.String(), err
 }

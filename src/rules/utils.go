@@ -17,7 +17,7 @@ func ExecuteCommandAndExpectNoResultToBeCorrect(command string) (string, error) 
 	stdout, err := cmd.Output()
 	if err != nil {
 		log.Debug("command fails: ", command)
-		return "", err
+		return "", withStderr(err)
 	}
 
 	log.Debug("Command output: ", string(stdout))
