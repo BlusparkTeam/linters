@@ -19,6 +19,9 @@ type Analyse struct{}
 
 type LintResult = rules.LintResult
 
+// newSpinnerManager is replaced in tests.
+var newSpinnerManager = func() ysmrr.SpinnerManager { return ysmrr.NewSpinnerManager() }
+
 func (o *Analyse) Lint() error {
 	return o.executeLint("lint")
 }
@@ -53,6 +56,18 @@ func (o *Analyse) executeLint(lintType string) error {
 		os.Exit(1)
 	}
 
+	wd, err := os.Getwd()
+	if err != nil {
+		fmt.Println("Error reading the current directory: ", err)
+		os.Exit(1)
+	}
+
+	languages, err := parseLanguages(linters, wd)
+	if err != nil {
+		fmt.Println("Error in .linters.yaml: ", err)
+		os.Exit(1)
+	}
+
 	// Ensure docker is installed
 	_, err = rules.CheckIfDockerIsInstalled()
 	if err != nil {
@@ -75,91 +90,39 @@ func (o *Analyse) executeLint(lintType string) error {
 	}
 
 	// Start spinner
-	sm := ysmrr.NewSpinnerManager()
+	sm := newSpinnerManager()
 	sm.Start()
 
-	// Start channels
-	var wg sync.WaitGroup
-	ch := make(chan []LintResult)
+	// Each job runs a rule on a src folder, or a custom command
+	var jobs []func() []LintResult
 
-	languages := []string{"php", "javascript", "css", "html"}
-
-	for _, language := range languages {
-
-		// check if language is configured
-		if _, ok := linters["lints"].(map[interface{}]interface{})[language]; !ok {
-			continue
-		}
-
-		yamlConfig := linters["lints"].(map[interface{}]interface{})[language]
-		directories := yamlConfig.(map[interface{}]interface{})["src"].([]interface{})
-
-		// if key version exists
-		version := "latest"
-		if _, ok := yamlConfig.(map[interface{}]interface{})["version"]; ok {
-			version = yamlConfig.(map[interface{}]interface{})["version"].(string)
-		}
-
-		pattern := "*"
-		switch language {
-		case "php":
-			pattern = "*.php"
-		case "javascript":
-			pattern = "*.js"
-			if version == "latest" {
-				version = "22"
-			}
-		case "css":
-			pattern = "*.css"
-		case "html":
-			pattern = "*.html"
-		}
+	for _, lang := range languages {
+		language := lang.name
 
 		executionConfig := config.Config{
-			Version: version,
-			Pattern: pattern,
+			Version: lang.version,
+			Pattern: lang.pattern,
 		}
 
-		for _, dir := range directories {
-
-			// if not rules, skip
-			if _, ok := yamlConfig.(map[interface{}]interface{})["rules"]; !ok {
-				continue
-			}
-
-			// get rules
-			rulesToApply := yamlConfig.(map[interface{}]interface{})["rules"].([]interface{})
-
-			availableRules := rules.Rules()
-			for _, availableRule := range availableRules {
-
-				for _, rule := range rulesToApply {
+		for _, dir := range lang.src {
+			for _, rule := range lang.rules {
+				for _, availableRule := range rules.Rules() {
 
 					// if not applyable (same slug, pass)
 					if availableRule.Slug() != rule {
 						continue
 					}
 
-					wg.Add(1)
-					go func(rule interface{}) {
-						defer wg.Done()
+					// own copy: jobs of several src folders must not share Path
+					executionConfig := executionConfig
+					executionConfig.Path = dir
 
+					jobs = append(jobs, func() []LintResult {
 						spinner := sm.AddSpinner("(" + language + ") " + availableRule.Name())
-
-						// own copy: goroutines of several src folders must not share Path
-						executionConfig := executionConfig
-						executionConfig.Path = dir.(string)
-
-						// if path is not absolute, make it absolute
-						if dir.(string)[0] != '/' {
-							executionConfig.Path, _ = os.Getwd()
-							executionConfig.Path += "/" + dir.(string)
-						}
 
 						if lintType != "lint" && !availableRule.CanFix() {
 							spinner.UpdateMessage("skipped: " + availableRule.Name())
-							ch <- []LintResult{}
-							return
+							return []LintResult{}
 						}
 
 						results, err := runRule(availableRule, lintType, executionConfig)
@@ -169,50 +132,61 @@ func (o *Analyse) executeLint(lintType string) error {
 							spinner.Complete()
 						}
 
-						ch <- results
-					}(rule)
-				}
-			}
-
-			// custom commands
-			if _, ok := yamlConfig.(map[interface{}]interface{})["commands"]; ok {
-				commands := yamlConfig.(map[interface{}]interface{})["commands"].([]interface{})
-				for _, command := range commands {
-					wg.Add(1)
-					go func(command interface{}) {
-						defer wg.Done()
-
-						spinner := sm.AddSpinner("(" + language + ") " + command.(string))
-
-						customCommand := rules.CustomCommand{Command: command.(string)}
-						_, err := customCommand.Execute()
-						if err != nil {
-							spinner.Error()
-						} else {
-							spinner.Complete()
-						}
-
-						var results []LintResult
-						if err != nil {
-							results = append(results, LintResult{
-								Rule:     "custom-command",
-								File:     command.(string),
-								Line:     0,
-								Message:  err.Error(),
-								Severity: "error",
-							})
-						}
-						ch <- results
-					}(command)
+						return results
+					})
 				}
 			}
 		}
+
+		// custom commands: once per language, they do not depend on src
+		for _, command := range lang.commands {
+			jobs = append(jobs, func() []LintResult {
+				spinner := sm.AddSpinner("(" + language + ") " + command)
+
+				customCommand := rules.CustomCommand{Command: command}
+				_, err := customCommand.Execute()
+				if err != nil {
+					spinner.Error()
+				} else {
+					spinner.Complete()
+				}
+
+				var results []LintResult
+				if err != nil {
+					results = append(results, LintResult{
+						Rule:     "custom-command",
+						File:     command,
+						Line:     0,
+						Message:  err.Error(),
+						Severity: "error",
+					})
+				}
+				return results
+			})
+		}
 	}
 
+	// Lint jobs run in parallel. Fix jobs rewrite files, so they run one at a time: two fixers must
+	// never rewrite the same file at once. Order: php, javascript, css, html; for each, every src
+	// folder with the rules in their .linters.yaml order, then the custom commands.
+	ch := make(chan []LintResult)
 	go func() {
-		wg.Wait()
+		if lintType == "lint" {
+			var wg sync.WaitGroup
+			for _, job := range jobs {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					ch <- job()
+				}()
+			}
+			wg.Wait()
+		} else {
+			for _, job := range jobs {
+				ch <- job()
+			}
+		}
 		close(ch)
-		sm.Stop()
 	}()
 
 	// Collect all results
@@ -221,8 +195,14 @@ func (o *Analyse) executeLint(lintType string) error {
 		allResults = append(allResults, results...)
 	}
 
+	// Stop the spinners before printing the summary (or exiting)
+	sm.Stop()
+
 	if len(allResults) > 0 {
-		o.displaySummary(allResults)
+		o.displaySummary(allResults, lintType)
+		if lintType == "fix" {
+			return errors.New("fix failed")
+		}
 		return errors.New("linting failed")
 	}
 
@@ -259,13 +239,18 @@ func runRule(rule rules.Rule, lintType string, executionConfig config.Config) ([
 	return results, err
 }
 
-func (o *Analyse) displaySummary(allResults []LintResult) {
+func (o *Analyse) displaySummary(allResults []LintResult, lintType string) {
+	title, count := "Linting Violations", "violation(s) found"
+	if lintType == "fix" {
+		title, count = "Fix Failures", "failure(s)"
+	}
+
 	style := lipgloss.NewStyle().
 		Foreground(lipgloss.Color("196")).
 		Bold(true).
 		MarginTop(1)
 
-	fmt.Println(style.Render("\n✗ Linting Violations"))
+	fmt.Println(style.Render("\n✗ " + title))
 
 	// Group by file
 	fileViolations := make(map[string][]LintResult)
@@ -305,7 +290,7 @@ func (o *Analyse) displaySummary(allResults []LintResult) {
 		Foreground(lipgloss.Color("196")).
 		Bold(true).
 		MarginTop(1)
-	fmt.Println(summaryStyle.Render(fmt.Sprintf("\n✗ %d violation(s) found", len(allResults))))
+	fmt.Println(summaryStyle.Render(fmt.Sprintf("\n✗ %d %s", len(allResults), count)))
 }
 
 func (o *Analyse) InitConfig() {

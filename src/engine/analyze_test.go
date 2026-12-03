@@ -2,12 +2,16 @@ package engine
 
 import (
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/Consoneo/linters/src/config"
+	"github.com/chelnak/ysmrr"
 )
 
 // Several src folders for one language: each rule must lint each folder exactly once.
@@ -67,7 +71,7 @@ echo "$mount $rules" >> "` + mounts + `"
 	}
 	for _, folder := range folders {
 		for _, rules := range []string{"@PSR12", "@PSR1", "@PSR2"} {
-			want := dir + "/./" + folder + " --rules=" + rules
+			want := filepath.Join(dir, folder) + " --rules=" + rules
 			if got[want] != 1 {
 				t.Errorf("%s linted %d time(s) with %s, want 1; mounts:\n%s", folder, got[want], rules, log)
 			}
@@ -122,6 +126,14 @@ func TestRunRuleReportsNothingOnSuccess(t *testing.T) {
 // setupProject creates a project using the given .linters.yaml, with a fake docker on the PATH that
 // answers --version, logs any other call to the returned file and fails.
 func setupProject(t *testing.T, lintersYaml string) string {
+	dockerLog := filepath.Join(t.TempDir(), "docker.log")
+	setupProjectWithDocker(t, lintersYaml, "#!/bin/sh\nif [ \"$1\" = --version ]; then echo fake; exit 0; fi\necho \"$@\" >> "+dockerLog+"\nexit 1\n")
+	return dockerLog
+}
+
+// setupProjectWithDocker creates a project with a src folder, using the given .linters.yaml and fake
+// docker script, and makes it the current directory. It returns the project directory.
+func setupProjectWithDocker(t *testing.T, lintersYaml, fakeDocker string) string {
 	dir := t.TempDir()
 	for _, sub := range []string{"bin", "src"} {
 		if err := os.Mkdir(filepath.Join(dir, sub), 0755); err != nil {
@@ -129,8 +141,6 @@ func setupProject(t *testing.T, lintersYaml string) string {
 		}
 	}
 
-	dockerLog := filepath.Join(dir, "docker.log")
-	fakeDocker := "#!/bin/sh\nif [ \"$1\" = --version ]; then echo fake; exit 0; fi\necho \"$@\" >> " + dockerLog + "\nexit 1\n"
 	if err := os.WriteFile(filepath.Join(dir, "bin", "docker"), []byte(fakeDocker), 0755); err != nil {
 		t.Fatal(err)
 	}
@@ -149,11 +159,11 @@ func setupProject(t *testing.T, lintersYaml string) string {
 	}
 	t.Cleanup(func() { os.Chdir(wd) })
 
-	return dockerLog
+	return dir
 }
 
 func phpConfig(rule string) string {
-	return "lints:\n  php:\n    src:\n      - src\n    rules:\n      - " + rule + "\n"
+	return "lints:\n  php:\n    version: \"8.3\"\n    src:\n      - src\n    rules:\n      - " + rule + "\n"
 }
 
 func TestFixReportsFailedFix(t *testing.T) {
@@ -185,5 +195,121 @@ func TestLintRunsRulesWithoutFix(t *testing.T) {
 
 	if err := (&Analyse{}).Lint(); err == nil {
 		t.Fatal("Lint() = nil, want an error")
+	}
+}
+
+// Custom commands run once per language, whatever the number of src folders and even without rules.
+func TestLintRunsCommandsOncePerLanguage(t *testing.T) {
+	for name, rules := range map[string]string{
+		"with rules":    "    rules: [phpstan]\n",
+		"without rules": "",
+	} {
+		t.Run(name, func(t *testing.T) {
+			setupProject(t, "lints:\n  php:\n    version: \"8.3\"\n    src: [src, src]\n"+rules+"    commands: [echo run >> commands.log]\n")
+			(&Analyse{}).Lint()
+
+			calls, err := os.ReadFile("commands.log")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Count(string(calls), "run"); got != 1 {
+				t.Fatalf("command ran %d time(s), want 1", got)
+			}
+		})
+	}
+}
+
+// In fix mode, fixers run one at a time, in the order of .linters.yaml: the fake docker fails if
+// another fix is still running.
+func TestFixRunsFixersOneAtATime(t *testing.T) {
+	marks := t.TempDir()
+	fixes := filepath.Join(marks, "fixes.log")
+	script := `#!/bin/sh
+[ "$1" = run ] || exit 0
+mkdir "` + marks + `/running" || { echo overlap >> "` + fixes + `"; exit 1; }
+for arg; do case "$arg" in --rules=*) echo "$arg" >> "` + fixes + `" ;; esac; done
+sleep 0.2
+rmdir "` + marks + `/running"
+`
+	setupProjectWithDocker(t, "lints:\n  php:\n    version: \"8.3\"\n    src: [src]\n    rules: [symfony, psr12, psr1]\n", script)
+
+	if err := (&Analyse{}).Fix(); err != nil {
+		t.Fatalf("Fix() = %v, want nil", err)
+	}
+
+	log, err := os.ReadFile(fixes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "--rules=@Symfony\n--rules=@PSR12\n--rules=@PSR1\n"; string(log) != want {
+		t.Fatalf("fixes = %q, want %q", log, want)
+	}
+}
+
+type stopRecorder struct {
+	ysmrr.SpinnerManager
+	stopped *atomic.Bool
+}
+
+// Stop takes a while, like a real Stop rendering its last frame, so that a Stop left running in
+// the background is caught.
+func (s stopRecorder) Stop() {
+	s.SpinnerManager.Stop()
+	time.Sleep(100 * time.Millisecond)
+	s.stopped.Store(true)
+}
+
+// The spinners are stopped before Lint returns, so that the summary is not printed under them and
+// main's os.Exit cannot skip Stop.
+func TestLintStopsSpinnersBeforeReturning(t *testing.T) {
+	stopped := &atomic.Bool{}
+	original := newSpinnerManager
+	newSpinnerManager = func() ysmrr.SpinnerManager {
+		return stopRecorder{ysmrr.NewSpinnerManager(ysmrr.WithWriter(io.Discard)), stopped}
+	}
+	t.Cleanup(func() { newSpinnerManager = original })
+	setupProject(t, phpConfig("phpstan"))
+
+	(&Analyse{}).Lint()
+
+	if !stopped.Load() {
+		t.Fatal("spinners still running after Lint() returned")
+	}
+}
+
+// captureStdout returns what f prints on stdout.
+func captureStdout(t *testing.T, f func()) string {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout := os.Stdout
+	os.Stdout = w
+	defer func() { os.Stdout = stdout }()
+
+	f()
+	w.Close()
+	out, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(out)
+}
+
+func TestSummaryLabels(t *testing.T) {
+	results := []LintResult{{Rule: "psr12", File: "/project/src", Message: "exit status 1", Severity: "error"}}
+	for lintType, want := range map[string][]string{
+		"lint": {"Linting Violations", "1 violation(s) found"},
+		"fix":  {"Fix Failures", "1 failure(s)"},
+	} {
+		out := captureStdout(t, func() { (&Analyse{}).displaySummary(results, lintType) })
+		for _, w := range want {
+			if !strings.Contains(out, w) {
+				t.Errorf("%s summary = %q, want %q", lintType, out, w)
+			}
+		}
+		if lintType == "fix" && strings.Contains(out, "Linting") {
+			t.Errorf("fix summary = %q, mentions linting", out)
+		}
 	}
 }

@@ -1,0 +1,276 @@
+package rules
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/Consoneo/linters/src/config"
+)
+
+// fakeDocker puts on the PATH a docker that runs the given shell script body.
+func fakeDocker(t *testing.T, body string) {
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte("#!/bin/sh\n"+body+"\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+// writeFiles creates the given files, with their folders, under dir.
+func writeFiles(t *testing.T, dir string, files map[string]string) {
+	for name, content := range files {
+		path := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestGrepRulesReportMatches(t *testing.T) {
+	for _, tc := range []struct {
+		rule    Rule
+		content string
+	}{
+		{&NoDump{}, "<?php dump($a);\n"},
+		{&NoExit{}, "<?php exit;\n"},
+	} {
+		// a space in the path must not split it
+		dir := filepath.Join(t.TempDir(), "my project")
+		writeFiles(t, dir, map[string]string{
+			"clean.php":                "<?php echo 1;\n",
+			"vendor/lib/a.php":         tc.content,
+			"front/node_modules/b.php": tc.content,
+		})
+		c := config.Config{Path: dir}
+
+		if _, err := tc.rule.Execute(c); err != nil {
+			t.Fatalf("%s on a clean folder: %v", tc.rule.Slug(), err)
+		}
+
+		writeFiles(t, dir, map[string]string{"bad.php": tc.content})
+		_, err := tc.rule.Execute(c)
+		if err == nil || err.Error() != "found in: "+filepath.Join(dir, "bad.php") {
+			t.Fatalf("%s: err = %v, want an error naming bad.php only", tc.rule.Slug(), err)
+		}
+	}
+}
+
+// grep exits 2 when it cannot read a file: the files it found are still reported.
+func TestGrepRulesReportMatchesDespiteUnreadableFiles(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{"bad.php": "<?php dump($a);\n", "locked.php": "<?php\n"})
+	if err := os.Chmod(filepath.Join(dir, "locked.php"), 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(filepath.Join(dir, "locked.php"), 0644) })
+	if _, err := os.ReadFile(filepath.Join(dir, "locked.php")); err == nil {
+		t.Skip("running as root: locked.php stays readable")
+	}
+
+	_, err := (&NoDump{}).Execute(config.Config{Path: dir})
+	if err == nil || err.Error() != "found in: "+filepath.Join(dir, "bad.php") {
+		t.Fatalf("err = %v, want an error naming bad.php", err)
+	}
+}
+
+func TestGrepRulesReportGrepFailure(t *testing.T) {
+	_, err := (&NoDump{}).Execute(config.Config{Path: "/does/not/exist"})
+	if err == nil || !strings.Contains(err.Error(), "No such file or directory") {
+		t.Fatalf("err = %v, want grep's error for a missing folder", err)
+	}
+}
+
+// The fake docker runs the container script in the mounted folder, with a fake php -l that prints a
+// Deprecated notice for valid files and fails on files containing SYNTAX.
+func TestNoSyntaxError(t *testing.T) {
+	fakeDocker(t, `for arg; do case "$arg" in *:/data) mount="${arg%:/data}" ;; esac; script="$arg"; done
+cd "$mount" && sh -c "$(echo "$script" | sed 's#/data#.#')"`)
+	bin := t.TempDir()
+	php := `#!/bin/sh
+echo "Deprecated: some notice in $2"
+if grep -q SYNTAX "$2"; then echo "PHP Parse error: syntax error in $2 on line 2"; echo "Errors parsing $2"; exit 255; fi
+echo "No syntax errors detected in $2"
+`
+	if err := os.WriteFile(filepath.Join(bin, "php"), []byte(php), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	// a space in the path must not split it
+	project := filepath.Join(t.TempDir(), "my project")
+	if err := os.Mkdir(project, 0755); err != nil {
+		t.Fatal(err)
+	}
+	writeFiles(t, project, map[string]string{
+		"ok.php":             "<?php echo 1;\n",
+		"vendor/lib/a.php":   "<?php SYNTAX\n",
+		"node_modules/b.php": "<?php SYNTAX\n",
+	})
+	c := config.Config{Path: project, Version: "8.3"}
+
+	if _, err := (&NoSyntaxError{}).Execute(c); err != nil {
+		t.Fatalf("valid code: err = %v, want nil", err)
+	}
+
+	writeFiles(t, project, map[string]string{"bad.php": "<?php SYNTAX\n"})
+	_, err := (&NoSyntaxError{}).Execute(c)
+	if err == nil || !strings.Contains(err.Error(), "syntax error in ./bad.php on line 2") || strings.Contains(err.Error(), "ok.php") || strings.Contains(err.Error(), "a.php") || strings.Contains(err.Error(), "b.php") {
+		t.Fatalf("err = %v, want the bad.php parse error only", err)
+	}
+}
+
+func TestNoSyntaxErrorReportsDockerFailure(t *testing.T) {
+	fakeDocker(t, `echo "manifest unknown" >&2; exit 125`)
+
+	_, err := (&NoSyntaxError{}).Execute(config.Config{Path: "/project", Version: "8.3"})
+	if err == nil || !strings.Contains(err.Error(), "manifest unknown") {
+		t.Fatalf("err = %v, want the docker error", err)
+	}
+}
+
+const fixerDiff = `{"files":[{"name":"/app/Foo.php","diff":"@@ -3,1 +3,1 @@\n-bad\n+good\n"}]}`
+
+func TestFixerDryRun(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		docker     string
+		violations int // results located in a file
+		failure    string
+	}{
+		{"clean", `echo '{"files":[]}'`, 0, ""},
+		{"violations", `printf '%s' '` + fixerDiff + `'; exit 8`, 1, ""},
+		{"unparsable files", `echo '{"files":[]}'; yes banner | head -100 >&2; echo "Files that were not fixed due to errors" >&2; exit 4`, 0, "Files that were not fixed"},
+		{"violations and unparsable files", `printf '%s' '` + fixerDiff + `'; echo "Files that were not fixed due to errors" >&2; exit 12`, 1, "Files that were not fixed"},
+		{"docker failure", `echo "pull access denied" >&2; exit 125`, 0, "pull access denied"},
+	} {
+		fakeDocker(t, tc.docker)
+		for _, rule := range []DetailedRule{&Psr1{}, &Psr2{}, &Psr12{}} {
+			results, err := rule.ExecuteDetailed(config.Config{Path: "/project", Version: "8.3"})
+
+			violations, failures := 0, 0
+			for _, r := range results {
+				if r.Line > 0 {
+					violations++
+				} else if strings.Contains(r.Message, tc.failure) {
+					failures++
+				}
+			}
+			wantFailures := 0
+			if tc.failure != "" {
+				wantFailures = 1
+			}
+			if violations != tc.violations || failures != wantFailures || len(results) != violations+failures {
+				t.Errorf("%s / %s: results = %+v, want %d violation(s) and %d failure with %q", tc.name, rule.Slug(), results, tc.violations, wantFailures, tc.failure)
+			}
+			if (err != nil) != (len(results) > 0) {
+				t.Errorf("%s / %s: err = %v with %d result(s)", tc.name, rule.Slug(), err, len(results))
+			}
+		}
+	}
+}
+
+func TestFixerDryRunKeepsSrcFolder(t *testing.T) {
+	fakeDocker(t, `printf '%s' '`+fixerDiff+`'; exit 8`)
+
+	for _, path := range []string{"/project/front-a", "/project/front-b"} {
+		results, _ := (&Psr12{}).ExecuteDetailed(config.Config{Path: path, Version: "8.3"})
+		if len(results) != 1 || results[0].File != path+"/Foo.php" {
+			t.Errorf("results = %+v, want %s/Foo.php", results, path)
+		}
+	}
+}
+
+func TestFixReportsStderr(t *testing.T) {
+	fakeDocker(t, `echo "Cannot write to /code/Foo.php" >&2; exit 1`)
+	project := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(project, "node_modules", "oxlint"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(project, "node_modules", "oxlint", "package.json"), []byte(`{"version":"1.0.0"}`), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, rule := range []Rule{&Psr1{}, &Psr2{}, &Psr12{}, &PhpCS{}, &Symfony{}, &OxLint{}} {
+		_, err := rule.Fix(config.Config{Path: project, Version: "8.3"})
+		if err == nil || !strings.Contains(err.Error(), "Cannot write to /code/Foo.php") {
+			t.Errorf("%s: err = %v, want the fixer stderr", rule.Slug(), err)
+		}
+	}
+}
+
+// Several src folders: ast-metrics is downloaded once and each folder gets its own report.
+func TestAstMetricsSeveralSrcFolders(t *testing.T) {
+	tmp, bin, project := t.TempDir(), t.TempDir(), t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	calls := filepath.Join(bin, "calls.log")
+	// Fake curl: prints a download script that creates a fake ./ast-metrics logging its arguments
+	curl := `#!/bin/sh
+echo download >> "` + calls + `"
+echo 'sleep 0.2; printf "#!/bin/sh\necho \"\$*\" >> ` + calls + `\n" > ast-metrics'
+`
+	if err := os.WriteFile(filepath.Join(bin, "curl"), []byte(curl), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(project); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chdir(wd) })
+
+	var wg sync.WaitGroup
+	for _, src := range []string{"front-a", "front-b"} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := (&AstMetrics{}).Execute(config.Config{Path: filepath.Join(project, src)}); err != nil {
+				t.Errorf("%s: %v", src, err)
+			}
+		}()
+	}
+	wg.Wait()
+
+	log, err := os.ReadFile(calls)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"download\n",
+		"--report-html=build/astmetrics/front-a " + project + "/front-a\n",
+		"--report-html=build/astmetrics/front-b " + project + "/front-b\n",
+	} {
+		if strings.Count(string(log), want) != 1 {
+			t.Errorf("want %q once in calls:\n%s", want, log)
+		}
+	}
+}
+
+func TestAstMetricsReport(t *testing.T) {
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]string{
+		wd:                                       "build/astmetrics/_root",
+		filepath.Join(wd, "front"):               "build/astmetrics/front",
+		filepath.Join(wd, "data"):                "build/astmetrics/data",
+		filepath.Join(wd, "front", "data"):       "build/astmetrics/front_data",
+		filepath.Join(wd, ".."):                  "build/astmetrics/_outside/up",
+		filepath.Join(wd, "..", ".."):            "build/astmetrics/_outside/up_up",
+		filepath.Join(wd, "..", "shared", "lib"): "build/astmetrics/_outside/up_shared_lib",
+	} {
+		if got := astMetricsReport(path); got != want {
+			t.Errorf("astMetricsReport(%q) = %q, want %q", path, got, want)
+		}
+	}
+}

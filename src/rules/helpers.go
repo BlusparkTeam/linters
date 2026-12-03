@@ -1,9 +1,15 @@
 package rules
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"os/exec"
+	"path/filepath"
 	"strings"
+
+	"github.com/Consoneo/linters/src/config"
 )
 
 // fixerFileOutput represents a file entry in PHP-CS-Fixer JSON output
@@ -69,60 +75,94 @@ func extractHunksFromDiff(diff string) []diffHunk {
 	return hunks
 }
 
-// parseFixerJsonOutput parses PHP-CS-Fixer JSON stdout and returns detailed LintResults.
-// Separates stdout (JSON) from stderr (progress/warnings) for reliable parsing.
-func parseFixerJsonOutput(stdout, stderr []byte, ruleSlug, ruleName, fallbackPath string) []LintResult {
-	results := []LintResult{}
+// fixerDryRun runs php-cs-fixer in dry-run with the given rule set and returns one result per hunk to fix.
+// Its exit code is a bit mask: 8 means some files need fixing; any other bit (4: files it could not
+// parse, e.g. syntax newer than the PHP version; 1, 16, 32, 64: errors), a docker failure or no
+// parsed violation means some files were not checked, reported as an error with stderr.
+func fixerDryRun(c config.Config, ruleSet, ruleSlug, ruleName string) ([]LintResult, error) {
+	cmd := exec.Command(
+		"docker", "run", "--rm",
+		"-v", c.Path+":/app",
+		"ghcr.io/php-cs-fixer/php-cs-fixer:3-php"+c.Version,
+		"fix", "/app",
+		"--rules="+ruleSet,
+		"--dry-run",
+		"--format=json",
+		"--diff",
+		"--using-cache=no",
+	)
 
-	var fixerOutput fixerJsonOutput
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	err := cmd.Run()
 
-	if jsonErr := json.Unmarshal(stdout, &fixerOutput); jsonErr == nil {
-		for _, file := range fixerOutput.Files {
-			cleanFile := strings.TrimPrefix(file.Name, "/app/")
-			hunks := extractHunksFromDiff(file.Diff)
+	if err == nil {
+		return []LintResult{}, nil
+	}
 
-			if len(hunks) == 0 {
-				// File has violations but no parseable hunks
-				results = append(results, LintResult{
-					Rule:     ruleSlug,
-					File:     cleanFile,
-					Line:     0,
-					Column:   0,
-					Message:  fmt.Sprintf("%s violation detected", ruleName),
-					Severity: "error",
-				})
-				continue
-			}
+	results, jsonErr := parseFixerJsonOutput(stdout.Bytes(), ruleSlug, ruleName, c.Path)
 
-			for _, hunk := range hunks {
-				results = append(results, LintResult{
-					Rule:     ruleSlug,
-					File:     cleanFile,
-					Line:     hunk.Line,
-					Column:   0,
-					Message:  fmt.Sprintf("%s: %s", ruleName, hunk.Context),
-					Severity: "error",
-				})
-			}
-		}
-	} else {
-		// JSON parsing failed — use raw output as fallback
-		rawOutput := string(stdout)
+	var exitErr *exec.ExitError
+	if jsonErr != nil || !errors.As(err, &exitErr) || exitErr.ExitCode() != 8 || len(results) == 0 {
+		rawOutput := strings.TrimSpace(stderr.String())
 		if rawOutput == "" {
-			rawOutput = string(stderr)
+			rawOutput = strings.TrimSpace(stdout.String())
 		}
+		// keep the end: php-cs-fixer prints its banner first and the files it could not parse last
 		if len(rawOutput) > 500 {
-			rawOutput = rawOutput[:500] + "..."
+			rawOutput = "..." + strings.ToValidUTF8(rawOutput[len(rawOutput)-500:], "")
 		}
 		results = append(results, LintResult{
 			Rule:     ruleSlug,
-			File:     fallbackPath,
+			File:     c.Path,
 			Line:     0,
-			Message:  fmt.Sprintf("%s: %s", ruleName, strings.TrimSpace(rawOutput)),
+			Message:  fmt.Sprintf("%s (%s): %s", ruleName, err, rawOutput),
 			Severity: "error",
 		})
 	}
 
-	return results
+	return results, fmt.Errorf("%s violations found", ruleName)
 }
 
+// parseFixerJsonOutput parses PHP-CS-Fixer JSON stdout and returns detailed LintResults, located
+// in path (the folder mounted on /app) so that files of several src folders stay apart.
+func parseFixerJsonOutput(stdout []byte, ruleSlug, ruleName, path string) ([]LintResult, error) {
+	results := []LintResult{}
+
+	var fixerOutput fixerJsonOutput
+	if err := json.Unmarshal(stdout, &fixerOutput); err != nil {
+		return results, err
+	}
+
+	for _, file := range fixerOutput.Files {
+		cleanFile := filepath.Join(path, strings.TrimPrefix(file.Name, "/app/"))
+		hunks := extractHunksFromDiff(file.Diff)
+
+		if len(hunks) == 0 {
+			// File has violations but no parseable hunks
+			results = append(results, LintResult{
+				Rule:     ruleSlug,
+				File:     cleanFile,
+				Line:     0,
+				Column:   0,
+				Message:  fmt.Sprintf("%s violation detected", ruleName),
+				Severity: "error",
+			})
+			continue
+		}
+
+		for _, hunk := range hunks {
+			results = append(results, LintResult{
+				Rule:     ruleSlug,
+				File:     cleanFile,
+				Line:     hunk.Line,
+				Column:   0,
+				Message:  fmt.Sprintf("%s: %s", ruleName, hunk.Context),
+				Severity: "error",
+			})
+		}
+	}
+
+	return results, nil
+}

@@ -1,9 +1,7 @@
 package rules
 
 import (
-	"bytes"
 	"fmt"
-	"os/exec"
 
 	"github.com/Consoneo/linters/src/config"
 )
@@ -12,34 +10,7 @@ type Psr1 struct {
 }
 
 func (o *Psr1) ExecuteDetailed(c config.Config) ([]LintResult, error) {
-	cmd := exec.Command(
-		"docker", "run", "--rm",
-		"-v", c.Path+":/app",
-		"ghcr.io/php-cs-fixer/php-cs-fixer:3-php"+c.Version,
-		"fix", "/app",
-		"--rules=@PSR1",
-		"--dry-run",
-		"--format=json",
-		"--diff",
-		"--using-cache=no",
-	)
-
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	err := cmd.Run()
-
-	if err == nil {
-		return []LintResult{}, nil
-	}
-
-	results := parseFixerJsonOutput(stdout.Bytes(), stderr.Bytes(), o.Slug(), "PSR-1", c.Path)
-
-	if len(results) > 0 {
-		return results, fmt.Errorf("PSR-1 violations found")
-	}
-
-	return results, nil
+	return fixerDryRun(c, "@PSR1", o.Slug(), "PSR-1")
 }
 
 func (o *Psr1) Execute(c config.Config) (string, error) {

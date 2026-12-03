@@ -6,8 +6,7 @@ type NoExit struct {
 }
 
 func (o *NoExit) Execute(config config.Config) (string, error) {
-	command := "grep -lRic --include=*.php 'exit;' " + config.Path + " ||true"
-	return ExecuteCommandAndExpectNoResultToBeCorrect(command)
+	return GrepPhpFilesAndExpectNoMatch("exit;", config.Path)
 }
 
 func (o *NoExit) Name() string {
