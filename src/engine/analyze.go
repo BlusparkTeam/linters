@@ -103,12 +103,6 @@ func (o *Analyse) executeLint(lintType string) error {
 		}
 
 		for _, dir := range lang.src {
-
-			// if not rules, skip
-			if lang.rules == nil {
-				continue
-			}
-
 			availableRules := rules.Rules()
 			for _, availableRule := range availableRules {
 
@@ -146,36 +140,36 @@ func (o *Analyse) executeLint(lintType string) error {
 					}(rule)
 				}
 			}
+		}
 
-			// custom commands
-			for _, command := range lang.commands {
-				wg.Add(1)
-				go func(command string) {
-					defer wg.Done()
+		// custom commands: once per language, they do not depend on src
+		for _, command := range lang.commands {
+			wg.Add(1)
+			go func(command string) {
+				defer wg.Done()
 
-					spinner := sm.AddSpinner("(" + language + ") " + command)
+				spinner := sm.AddSpinner("(" + language + ") " + command)
 
-					customCommand := rules.CustomCommand{Command: command}
-					_, err := customCommand.Execute()
-					if err != nil {
-						spinner.Error()
-					} else {
-						spinner.Complete()
-					}
+				customCommand := rules.CustomCommand{Command: command}
+				_, err := customCommand.Execute()
+				if err != nil {
+					spinner.Error()
+				} else {
+					spinner.Complete()
+				}
 
-					var results []LintResult
-					if err != nil {
-						results = append(results, LintResult{
-							Rule:     "custom-command",
-							File:     command,
-							Line:     0,
-							Message:  err.Error(),
-							Severity: "error",
-						})
-					}
-					ch <- results
-				}(command)
-			}
+				var results []LintResult
+				if err != nil {
+					results = append(results, LintResult{
+						Rule:     "custom-command",
+						File:     command,
+						Line:     0,
+						Message:  err.Error(),
+						Severity: "error",
+					})
+				}
+				ch <- results
+			}(command)
 		}
 	}
 

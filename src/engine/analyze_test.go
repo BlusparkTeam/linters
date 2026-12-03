@@ -187,3 +187,24 @@ func TestLintRunsRulesWithoutFix(t *testing.T) {
 		t.Fatal("Lint() = nil, want an error")
 	}
 }
+
+// Custom commands run once per language, whatever the number of src folders and even without rules.
+func TestLintRunsCommandsOncePerLanguage(t *testing.T) {
+	for name, rules := range map[string]string{
+		"with rules":    "    rules: [phpstan]\n",
+		"without rules": "",
+	} {
+		t.Run(name, func(t *testing.T) {
+			setupProject(t, "lints:\n  php:\n    version: \"8.3\"\n    src: [src, src]\n"+rules+"    commands: [echo run >> commands.log]\n")
+			(&Analyse{}).Lint()
+
+			calls, err := os.ReadFile("commands.log")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Count(string(calls), "run"); got != 1 {
+				t.Fatalf("command ran %d time(s), want 1", got)
+			}
+		})
+	}
+}
