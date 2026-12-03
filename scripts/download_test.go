@@ -59,3 +59,32 @@ func TestDownloadURL(t *testing.T) {
 		}
 	}
 }
+
+// A release that cannot be found or downloaded fails, without leaving an error page as the binary.
+func TestDownloadFailures(t *testing.T) {
+	script, err := filepath.Abs("download.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, curl := range map[string]string{
+		// rate limit: the API answers without tag_name
+		"no release": `case "$*" in *api.github.com*) echo '{"message": "API rate limit exceeded"}';; *) echo page > linters;; esac`,
+		// a 404 makes curl -f exit 22; without -f it would save the page
+		"not found": `case "$*" in *api.github.com*) echo '"tag_name": "v0.1.0",';; *-f*) exit 22;; *) echo page > linters;; esac`,
+	} {
+		bin, dir := t.TempDir(), t.TempDir()
+		fakes := map[string]string{"uname": "case $1 in -s) echo Linux;; -m) echo x86_64;; esac", "curl": curl}
+		for fake, body := range fakes {
+			if err := os.WriteFile(filepath.Join(bin, fake), []byte("#!/bin/bash\n"+body+"\n"), 0755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		cmd := exec.Command("bash", script)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+		output, err := cmd.CombinedOutput()
+		if _, statErr := os.Stat(filepath.Join(dir, "linters")); err == nil || statErr == nil || strings.Contains(string(output), "File downloaded") {
+			t.Errorf("%s: err = %v, linters kept: %v, output: %s", name, err, statErr == nil, output)
+		}
+	}
+}

@@ -56,6 +56,10 @@ function get_os_arch() {
 # Get OS and architecture
 os_arch=$(get_os_arch)
 version=$(get_latest_release)
+if [[ -z "$version" ]]; then
+  echo "Cannot find the latest release of $repository"
+  exit 1
+fi
 
 # Download based on OS and architecture
 download_url=""
@@ -75,7 +79,12 @@ fi
 
 if [[ "$download_url" != "" ]]; then
   echo "Downloading $download_url"
-  curl -L -o $destination $download_url
+  # -f: an HTTP error (404) fails instead of saving the error page as the binary
+  if ! curl -fL -o $destination $download_url; then
+    rm -f $destination
+    echo "Download failed: $download_url"
+    exit 1
+  fi
 fi
 
 # permissions
