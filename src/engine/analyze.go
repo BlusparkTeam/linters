@@ -76,8 +76,8 @@ func (o *Analyse) executeLint(lintType string) error {
 	}
 
 	// Empty the reports dir, and only it: build/ may hold other tools' outputs
-	if os.RemoveAll(rules.ReportDir) != nil {
-		fmt.Println("Error removing " + rules.ReportDir + " directory")
+	if err := os.RemoveAll(rules.ReportDir); err != nil {
+		fmt.Println("Error removing "+rules.ReportDir+" directory: ", err)
 		os.Exit(1)
 	}
 
@@ -406,6 +406,10 @@ func (o *Analyse) ListReports() {
 	// List reports in the reports folder
 	reports := []string{}
 	folders, err := os.ReadDir(rules.ReportDir)
+	if os.IsNotExist(err) {
+		// A custom command may have recreated build/ during the run: no reports then
+		return
+	}
 	if err != nil {
 		fmt.Println("Error reading "+rules.ReportDir+" directory: ", err)
 		os.Exit(1)
